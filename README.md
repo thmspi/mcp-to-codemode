@@ -26,7 +26,7 @@ mcp-to-codemode setup kiro --dry-run
 mcp-to-codemode setup kiro
 ```
 
-Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports enabled servers, registers one gateway, preserves configured tool allow/deny lists, and disables the migrated direct entries. Restart or reload the harness after migration.
+Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports enabled servers, registers one gateway, preserves configured tool allow/deny lists, and disables the migrated direct entries. The setup report includes the migrated profile paths. Restart or reload the harness after migration.
 
 - Codex uses `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) and `<project>/.codex/config.toml`.
 - Kiro uses `~/.kiro/settings/mcp.json` and `<project>/.kiro/settings/mcp.json`.
@@ -46,7 +46,10 @@ to select a server, Space to enable or disable it, `a` to add via guided prompts
 configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. The menu displays
 its absolute configuration path. Valid changes are saved atomically. Removing
 an inherited server creates a local disabled override in the child profile.
-For migrated servers, use the profile's `--config` path from the harness setup.
+The menu opens the nearest migrated project profile, then the migrated user profile,
+falling back to `config.json` if neither exists. If both Codex and Kiro have
+a profile at the same scope, Codex takes precedence. Use `--config FILE` to
+open any other profile, including the manual configuration.
 
 Create a private JSON file and run `mcp-to-codemode serv --config /absolute/path/config.json` under any stdio MCP client.
 

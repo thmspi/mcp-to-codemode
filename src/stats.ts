@@ -1,7 +1,28 @@
 import { chmodSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as Database } from 'node:sqlite';
 import { privateDirectory } from './config.ts';
+
+// Node 22 emits this warning synchronously when SQLite is first loaded.
+// Suppress only that warning and restore the original emitter immediately.
+function loadSqlite(): typeof import('node:sqlite') {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...args: unknown[]) => {
+    if (
+      warning !== 'SQLite is an experimental feature and might change at any time' ||
+      args[0] !== 'ExperimentalWarning'
+    ) {
+      Reflect.apply(emitWarning, process, [warning, ...args]);
+    }
+  };
+  try {
+    return createRequire(import.meta.url)('node:sqlite');
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+const { DatabaseSync } = loadSqlite();
 
 export const payloadBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? 'null');
 export interface UpstreamMetric {
@@ -34,7 +55,7 @@ export class Stats {
     readonly path: string,
     readonly profile = 'manual',
   ) {}
-  private withDb<T>(use: (db: DatabaseSync) => T): T {
+  private withDb<T>(use: (db: Database) => T): T {
     privateDirectory(dirname(this.path));
     const db = new DatabaseSync(this.path);
     try {

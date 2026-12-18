@@ -6,6 +6,10 @@ import { createInterface, emitKeypressEvents } from 'node:readline';
 import { atomicWrite, ConfigSchema, loadConfig, readOptional, ServerSchema } from './config.ts';
 import { paint } from './terminal.ts';
 
+const enterScreen = '\x1b[?1049h';
+const leaveScreen = '\x1b[?1049l';
+const redrawScreen = '\x1b[2J\x1b[H';
+
 type RawConfig = { parent?: string; servers?: Record<string, unknown> };
 type Key = { name?: string; ctrl?: boolean };
 interface MenuIO {
@@ -52,9 +56,14 @@ function terminal(): MenuIO {
         (part) => part.replace(/^["']|["']$/g, ''),
       );
       if (!command) throw new Error('Editor command is empty');
-      const result = spawnSync(command, [...args, path], { stdio: 'inherit' });
-      if (result.error) throw result.error;
-      if (result.status !== 0) throw new Error('Editor exited unsuccessfully');
+      process.stdout.write(leaveScreen);
+      try {
+        const result = spawnSync(command, [...args, path], { stdio: 'inherit' });
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error('Editor exited unsuccessfully');
+      } finally {
+        process.stdout.write(enterScreen);
+      }
     },
   };
 }
@@ -112,63 +121,69 @@ export async function configure(file: string, io: MenuIO = terminal()): Promise<
     parent = nextParent;
   };
   let selected = 0;
-  while (true) {
-    const servers = { ...parent, ...raw.servers };
-    const entries = Object.entries(servers);
-    selected = Math.max(0, Math.min(selected, entries.length - 1));
-    io.write(`\n${paint('bold', 'Server configuration')} — ${path}\n\n`);
-    if (!entries.length) io.write('No servers configured.\n');
-    for (const [index, [name, server]] of entries.entries()) {
-      const enabled = ServerSchema.parse(server).enabled;
-      const status = enabled ? paint('green', '[✓]') : paint('red', '[ ]');
-      io.write(
-        `${index === selected ? '❯' : ' '} ${status} ${name}${Object.hasOwn(parent, name) && !Object.hasOwn(raw.servers ?? {}, name) ? ' (inherited)' : ''}\n`,
-      );
-    }
-    io.write('\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n');
-    const key = await io.key();
-    if (key.name === 'q' || (key.ctrl && key.name === 'c')) break;
-    if (key.name === 'up') selected = Math.max(0, selected - 1);
-    if (key.name === 'down') selected = Math.min(entries.length - 1, selected + 1);
-    const entry = entries[selected];
-    try {
-      if (key.name === 'space' && entry) {
-        const [name, value] = entry;
-        const server = ServerSchema.parse(value);
-        save({
-          ...raw,
-          servers: { ...raw.servers, [name]: { ...server, enabled: !server.enabled } },
-        });
-      } else if (key.name === 'a') {
-        const added = await addServer(io, servers);
-        if (added) save({ ...raw, servers: { ...raw.servers, [added.name]: added.server } });
-      } else if (key.name === 'd' && entry) {
-        const [name, value] = entry;
-        if ((await io.ask(`Remove ${name}? [y/N] `)).trim().toLowerCase() !== 'y') continue;
-        const nextServers = { ...raw.servers };
-        if (Object.hasOwn(parent, name))
-          nextServers[name] = { ...ServerSchema.parse(value), enabled: false };
-        else delete nextServers[name];
-        save({ ...raw, servers: nextServers });
-      } else if (key.name === 'e') {
-        // Edit a private copy so invalid or cancelled edits never replace the live configuration.
-        const directory = mkdtempSync(join(tmpdir(), 'm2c-config-'));
-        try {
-          const draft = join(directory, basename(path));
-          atomicWrite(draft, saved ?? `${JSON.stringify(raw, null, 2)}\n`);
-          io.write(`Editing a copy of ${path}; close the editor to validate and save.\n`);
-          io.edit(draft);
-          const contents = readOptional(draft)?.toString('utf8');
-          if (contents === undefined) throw new Error('Editor removed the configuration');
-          save(parseConfig(contents), contents);
-        } finally {
-          rmSync(directory, { recursive: true, force: true });
-        }
+  io.write(enterScreen);
+  try {
+    while (true) {
+      io.write(redrawScreen);
+      const servers = { ...parent, ...raw.servers };
+      const entries = Object.entries(servers);
+      selected = Math.max(0, Math.min(selected, entries.length - 1));
+      io.write(`\n${paint('bold', 'Server configuration')} — ${path}\n\n`);
+      if (!entries.length) io.write('No servers configured.\n');
+      for (const [index, [name, server]] of entries.entries()) {
+        const enabled = ServerSchema.parse(server).enabled;
+        const status = enabled ? paint('green', '[✓]') : paint('red', '[ ]');
+        io.write(
+          `${index === selected ? '❯' : ' '} ${status} ${name}${Object.hasOwn(parent, name) && !Object.hasOwn(raw.servers ?? {}, name) ? ' (inherited)' : ''}\n`,
+        );
       }
-    } catch (error) {
-      await io.ask(
-        `Error: ${error instanceof Error ? error.message : String(error)}. Press Enter to continue.`,
-      );
+      io.write('\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n');
+      const key = await io.key();
+      if (key.name === 'q' || (key.ctrl && key.name === 'c')) break;
+      if (key.name === 'up') selected = Math.max(0, selected - 1);
+      if (key.name === 'down') selected = Math.min(entries.length - 1, selected + 1);
+      const entry = entries[selected];
+      try {
+        if (key.name === 'space' && entry) {
+          const [name, value] = entry;
+          const server = ServerSchema.parse(value);
+          save({
+            ...raw,
+            servers: { ...raw.servers, [name]: { ...server, enabled: !server.enabled } },
+          });
+        } else if (key.name === 'a') {
+          const added = await addServer(io, servers);
+          if (added) save({ ...raw, servers: { ...raw.servers, [added.name]: added.server } });
+        } else if (key.name === 'd' && entry) {
+          const [name, value] = entry;
+          if ((await io.ask(`Remove ${name}? [y/N] `)).trim().toLowerCase() !== 'y') continue;
+          const nextServers = { ...raw.servers };
+          if (Object.hasOwn(parent, name))
+            nextServers[name] = { ...ServerSchema.parse(value), enabled: false };
+          else delete nextServers[name];
+          save({ ...raw, servers: nextServers });
+        } else if (key.name === 'e') {
+          // Edit a private copy so invalid or cancelled edits never replace the live configuration.
+          const directory = mkdtempSync(join(tmpdir(), 'm2c-config-'));
+          try {
+            const draft = join(directory, basename(path));
+            atomicWrite(draft, saved ?? `${JSON.stringify(raw, null, 2)}\n`);
+            io.write(`Editing a copy of ${path}; close the editor to validate and save.\n`);
+            io.edit(draft);
+            const contents = readOptional(draft)?.toString('utf8');
+            if (contents === undefined) throw new Error('Editor removed the configuration');
+            save(parseConfig(contents), contents);
+          } finally {
+            rmSync(directory, { recursive: true, force: true });
+          }
+        }
+      } catch (error) {
+        await io.ask(
+          `Error: ${error instanceof Error ? error.message : String(error)}. Press Enter to continue.`,
+        );
+      }
     }
+  } finally {
+    io.write(leaveScreen);
   }
 }

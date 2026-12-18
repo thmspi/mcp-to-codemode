@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -38,12 +38,15 @@ try {
   );
   const cli = join(directory, 'node_modules', '.bin', 'mcp-to-codemode');
   const env = { ...process.env, MCP_TO_CODEMODE_HOME: join(directory, 'state') };
-  assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8', env }).trim(), pack.version);
-  assert.match(
-    execFileSync(cli, ['completion', 'zsh'], { encoding: 'utf8', env }),
-    /^#compdef mcp-to-codemode/,
-  );
-  const stats = JSON.parse(execFileSync(cli, ['stats', '--json'], { encoding: 'utf8', env }));
+  const runCli = (args) => {
+    const result = spawnSync(cli, args, { encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /SQLite is an experimental feature/);
+    return result.stdout;
+  };
+  assert.equal(runCli(['--version']).trim(), pack.version);
+  assert.match(runCli(['completion', 'zsh']), /^#compdef mcp-to-codemode/);
+  const stats = JSON.parse(runCli(['stats', '--json']));
   assert.equal(stats.codeModeExecutions, 0);
   const installed = join(directory, 'node_modules', pack.name, 'dist');
   const { runSandbox } = await import(pathToFileURL(join(installed, 'sandbox.js')).href);

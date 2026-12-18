@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { formatStats, main } from '../src/cli.ts';
@@ -97,6 +98,9 @@ it('drives the terminal, honors editor priority and restores raw mode', async ()
     ]);
     expect(input.pause).toHaveBeenCalledTimes(9);
     expect(output.write.mock.calls.flat().join('')).toContain('Editing a copy');
+    expect(output.write.mock.calls.filter(([text]) => text === '\x1b[?1049h')).toHaveLength(5);
+    expect(output.write.mock.calls.filter(([text]) => text === '\x1b[?1049l')).toHaveLength(5);
+    expect(output.write.mock.calls.filter(([text]) => text === '\x1b[2J\x1b[H')).toHaveLength(6);
     input.isTTY = false;
     await expect(configure(join(temporary(), 'config.json'))).rejects.toThrow(
       'interactive terminal',
@@ -117,6 +121,19 @@ it('drives the terminal, honors editor priority and restores raw mode', async ()
     vi.stubEnv('MCP_TO_CODEMODE_HOME', state);
     expect(await main(['config'])).toBe(0);
     expect(output.write.mock.calls.flat().join('')).toContain(join(state, 'config.json'));
+    const profileDir = join(state, 'profiles');
+    mkdirSync(profileDir);
+    const profile = join(profileDir, 'codex-user.json');
+    writeFileSync(
+      profile,
+      JSON.stringify({
+        servers: { strands: { command: 'uvx' }, terraform: { command: 'docker' } },
+      }),
+    );
+    keys.push({ name: 'down' }, { name: 'q' });
+    expect(await main(['config'])).toBe(0);
+    expect(output.write.mock.calls.flat().join('')).toContain(profile);
+    expect(output.write.mock.calls.flat()).toContain('❯ \x1b[32m[✓]\x1b[39m terraform\n');
   } finally {
     stdin.mockRestore();
     stdout.mockRestore();

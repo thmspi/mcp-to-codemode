@@ -10,7 +10,7 @@ import { zshCompletion } from './completion.ts';
 import { loadConfig, stateDirectory } from './config.ts';
 import { configure } from './config-menu.ts';
 import { Gateway } from './gateway.ts';
-import { type Harness, type Scope, setup } from './setup.ts';
+import { defaultConfigPath, type Harness, type Scope, setup } from './setup.ts';
 import { Stats } from './stats.ts';
 import { paint } from './terminal.ts';
 import { version } from './version.ts';
@@ -91,7 +91,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === 'config') {
       const { values } = parseArgs({ args, options: { config: { type: 'string' } } });
-      await configure(values.config ?? join(state, 'config.json'));
+      await configure(values.config ?? defaultConfigPath(state));
       return 0;
     }
     if (command === 'serv') {
