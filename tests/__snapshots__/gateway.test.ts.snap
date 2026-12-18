@@ -1,0 +1,189 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`publishes the stable MCP API contract 1`] = `
+[
+  {
+    "_meta": undefined,
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true,
+    },
+    "description": "List upstream servers and status; refresh to connect and discover.",
+    "execution": undefined,
+    "icons": undefined,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "refresh": {
+          "default": false,
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "name": "list_servers",
+    "title": undefined,
+  },
+  {
+    "_meta": undefined,
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true,
+    },
+    "description": "Search by keyword and server. includeSchema returns TypeScript declarations.",
+    "execution": undefined,
+    "icons": undefined,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "includeSchema": {
+          "default": false,
+          "type": "boolean",
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "query": {
+          "default": "",
+          "type": "string",
+        },
+        "refresh": {
+          "default": false,
+          "type": "boolean",
+        },
+        "server": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "search_tools",
+    "title": undefined,
+  },
+  {
+    "_meta": undefined,
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true,
+    },
+    "description": "Retrieve TypeScript API signatures for selected tools; format=json or both includes original schemas.",
+    "execution": undefined,
+    "icons": undefined,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "default": "typescript",
+          "enum": [
+            "typescript",
+            "json",
+            "both",
+          ],
+          "type": "string",
+        },
+        "refresh": {
+          "default": false,
+          "type": "boolean",
+        },
+        "tools": {
+          "items": {
+            "properties": {
+              "name": {
+                "type": "string",
+              },
+              "server": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "server",
+              "name",
+            ],
+            "type": "object",
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "tools",
+      ],
+      "type": "object",
+    },
+    "name": "get_tool_schema",
+    "title": undefined,
+  },
+  {
+    "_meta": undefined,
+    "annotations": {
+      "destructiveHint": true,
+      "readOnlyHint": false,
+    },
+    "description": "Execute a TypeScript async function body. Await codemode[server][tool](args), use Promise.all for parallel calls, and return a final value or console.log outputs. output=mcp forwards a native MCP result.",
+    "execution": undefined,
+    "icons": undefined,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "code": {
+          "type": "string",
+        },
+        "output": {
+          "default": "json",
+          "enum": [
+            "json",
+            "mcp",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "code",
+      ],
+      "type": "object",
+    },
+    "name": "codemode",
+    "title": undefined,
+  },
+  {
+    "_meta": undefined,
+    "annotations": {
+      "destructiveHint": true,
+      "readOnlyHint": false,
+    },
+    "description": "Invoke exactly one discovered upstream tool with arguments. Use this for one-off calls; use codemode for chained or filtered workflows.",
+    "execution": undefined,
+    "icons": undefined,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "arguments": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string",
+          },
+          "type": "object",
+        },
+        "server": {
+          "type": "string",
+        },
+        "tool": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "server",
+        "tool",
+        "arguments",
+      ],
+      "type": "object",
+    },
+    "name": "call_tool",
+    "title": undefined,
+  },
+]
+`;
