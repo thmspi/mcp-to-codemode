@@ -55,6 +55,7 @@ import { join } from 'node:path';
 import { ConfigSchema, ServerSchema } from '../src/config.ts';
 import { Connection, Gateway, transportFor } from '../src/gateway.ts';
 import { invocation, payloadBytes, Stats } from '../src/stats.ts';
+import { version } from '../src/version.ts';
 import { temporary } from './helpers.ts';
 
 const tool: Tool = {
@@ -134,7 +135,7 @@ it('coalesces refreshes, respects expiry, notifications and closure', async () =
     const client = last();
     client.listTools.mockResolvedValue({ tools: [tool] });
     await Promise.all([first, connection.refresh()]);
-    expect(client.metadata).toEqual({ name: 'mcp-to-codemode', version: '0.1.0' });
+    expect(client.metadata).toEqual({ name: 'mcp-to-codemode', version });
     expect(client.connect).toHaveBeenCalledWith(
       {},
       expect.objectContaining({ timeout: 1234, signal: expect.any(AbortSignal) }),

@@ -15,6 +15,7 @@ import { type Config, environment, headers, permits, type ServerConfig } from '.
 import { declarations } from './declarations.ts';
 import { runSandbox, type SandboxRunner } from './sandbox.ts';
 import { type Invocation, invocation, payloadBytes, type Stats } from './stats.ts';
+import { version } from './version.ts';
 
 export const errorResult = (text: string): CallToolResult => ({
   content: [{ type: 'text', text }],
@@ -82,7 +83,7 @@ export class Connection {
     try {
       if (!this.client) {
         const client = new Client(
-          { name: 'mcp-to-codemode', version: '0.1.0' },
+          { name: 'mcp-to-codemode', version },
           { listChanged: { tools: { onChanged: () => this.invalidate() } } },
         );
         client.onclose = () => {
@@ -443,7 +444,7 @@ export class Gateway {
   }
   server(): McpServer {
     const server = new McpServer(
-      { name: 'mcp-to-codemode', version: '0.1.0' },
+      { name: 'mcp-to-codemode', version },
       {
         instructions:
           'Discover tools with list_servers, search_tools and get_tool_schema. Use codemode to chain TypeScript calls, or call_tool for exactly one upstream call. Upstream names are accessible through the codemode API.',

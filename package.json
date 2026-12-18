@@ -7,8 +7,9 @@
     "mcp-to-codemode": "dist/cli.js"
   },
   "files": [
-    "dist",
-    "README.md"
+    "dist/*.js",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.13.0"
@@ -23,13 +24,15 @@
     "mutation": "stryker run",
     "prepack": "npm run build",
     "benchmark": "npm run build && node --experimental-strip-types scripts/benchmark.ts",
-    "test:transport": "npm run build && node --experimental-strip-types scripts/transport-check.ts"
+    "test:transport": "npm run build && node --experimental-strip-types scripts/transport-check.ts",
+    "test:package": "node scripts/package-check.mjs"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "ajv": "^8.17.1",
-    "quickjs-emscripten": "^0.32.0",
+    "quickjs-emscripten-core": "^0.32.0",
     "smol-toml": "^1.5.0",
     "typescript": "~6.0.0",
     "zod": "^4.0.0"
@@ -41,5 +44,14 @@
     "@vitest/coverage-v8": "^4.0.0",
     "vitest": "^4.0.0",
     "@biomejs/biome": "^2.4.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thmspi/mcp-to-codemode.git"
+  },
+  "homepage": "https://github.com/thmspi/mcp-to-codemode#readme",
+  "bugs": {
+    "url": "https://github.com/thmspi/mcp-to-codemode/issues"
   }
 }

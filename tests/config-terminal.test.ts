@@ -1,0 +1,106 @@
+import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { configure } from '../src/config-menu.ts';
+import { paint } from '../src/terminal.ts';
+import { temporary } from './helpers.ts';
+
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), emit: vi.fn(), create: vi.fn() }));
+vi.mock('node:child_process', () => ({ spawnSync: mocks.spawn }));
+vi.mock('node:readline', () => ({ emitKeypressEvents: mocks.emit, createInterface: mocks.create }));
+
+it('drives the terminal, honors editor priority and restores raw mode', async () => {
+  const input = Object.assign(new EventEmitter(), {
+    isTTY: true,
+    setRawMode: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  });
+  const output = { isTTY: true, write: vi.fn() };
+  const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as never);
+  const stdout = vi.spyOn(process, 'stdout', 'get').mockReturnValue(output as never);
+  const keys = [
+    { name: 'e' },
+    { name: 'e' },
+    { name: 'e' },
+    { name: 'e' },
+    { name: 'a' },
+    { name: 'c', ctrl: true },
+  ];
+  input.resume.mockImplementation(() =>
+    queueMicrotask(() => input.emit('keypress', '', keys.shift())),
+  );
+  const rl = Object.assign(new EventEmitter(), {
+    question: vi.fn((_question, callback) => callback('')),
+    close: vi.fn(),
+  });
+  mocks.create.mockReturnValue(rl);
+  mocks.spawn
+    .mockImplementationOnce(() => {
+      delete process.env.VISUAL;
+      return { status: 0 };
+    })
+    .mockImplementationOnce(() => {
+      delete process.env.EDITOR;
+      return { status: 0 };
+    })
+    .mockReturnValueOnce({ status: 1 })
+    .mockReturnValueOnce({ error: new Error('editor missing') });
+  vi.stubEnv('VISUAL', '"/path with spaces/editor" --wait');
+  vi.stubEnv('EDITOR', 'nano');
+  vi.stubEnv('NO_COLOR', undefined);
+  try {
+    expect(paint('green', 'hello')).toBe('\x1b[32mhello\x1b[39m');
+    vi.stubEnv('NO_COLOR', '');
+    expect(paint('green', 'hello')).toBe('hello');
+    await configure(join(temporary(), 'config.json'));
+    expect(mocks.emit).toHaveBeenCalledWith(input);
+    expect(mocks.spawn).toHaveBeenNthCalledWith(
+      1,
+      '/path with spaces/editor',
+      ['--wait', expect.stringContaining('config.json')],
+      { stdio: 'inherit' },
+    );
+    expect(mocks.spawn).toHaveBeenNthCalledWith(
+      2,
+      'nano',
+      [expect.stringContaining('config.json')],
+      { stdio: 'inherit' },
+    );
+    expect(mocks.spawn).toHaveBeenNthCalledWith(3, 'vi', [expect.stringContaining('config.json')], {
+      stdio: 'inherit',
+    });
+    expect(rl.question.mock.calls.flat().join('')).toContain('Editor exited unsuccessfully');
+    expect(rl.question.mock.calls.flat().join('')).toContain('editor missing');
+    expect(rl.close).toHaveBeenCalledTimes(3);
+    expect(input.setRawMode.mock.calls.flat()).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(input.pause).toHaveBeenCalledTimes(9);
+    expect(output.write.mock.calls.flat().join('')).toContain('Editing a copy');
+    input.isTTY = false;
+    await expect(configure(join(temporary(), 'config.json'))).rejects.toThrow(
+      'interactive terminal',
+    );
+    input.isTTY = true;
+    output.isTTY = false;
+    await expect(configure(join(temporary(), 'config.json'))).rejects.toThrow(
+      'interactive terminal',
+    );
+  } finally {
+    stdin.mockRestore();
+    stdout.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});

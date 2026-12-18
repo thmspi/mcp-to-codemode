@@ -63,6 +63,13 @@ it('reports exact signed savings and method breakdown', async () => {
     stats.record(event, {}, true);
     expect(stats.report(undefined, 2)).toEqual({
       gatewayCalls: 1,
+      directToolCalls: 1,
+      codeModeExecutions: 0,
+      codeModeToolCalls: 0,
+      averageCallsPerExecution: 0,
+      largestCodeModeExecution: 0,
+      averageTokensPerRoundTrip: 3,
+      averageRoundTripSeconds: 2.5,
       upstreamCalls: 1,
       roundTripsSaved: 0,
       gatewayPayloadBytes: 4,
@@ -156,4 +163,56 @@ it('applies the time range to both counters and upstream breakdowns', async () =
   } finally {
     clock.mockRestore();
   }
+});
+
+it('derives execution sizes and observed averages across historical profiles and dates', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const path = join(temporary(), 'stats.sqlite');
+  const stats = new Stats(path);
+  stats.report();
+  const db = new DatabaseSync(path);
+  const now = Date.now();
+  const gateway = db.prepare('INSERT INTO gateway VALUES(?,?,?,?,?,?,?)');
+  const upstream = db.prepare('INSERT INTO upstream VALUES(?,?,?,?,?)');
+  gateway.run(1, now, 'a', 'codemode', 1, 8, 1);
+  gateway.run(2, now, 'a', 'codemode', 2, 8, 1);
+  gateway.run(3, now, 'a', 'codemode', 1, 4, 0);
+  gateway.run(4, now, 'a', 'call_tool', 1, 4, 1);
+  gateway.run(5, now, 'a', 'search_tools', 1, 4, 1);
+  gateway.run(6, now - 2 * 86400000, 'a', 'codemode', 1, 4, 1);
+  gateway.run(7, now, 'b', 'codemode', 1, 4, 1);
+  for (const id of [1, 1, 1, 2, 4, 6, 7]) upstream.run(id, 's', 0.5, 1800, 1);
+  db.close();
+  expect(stats.report(1, 1.15, 'a')).toMatchObject({
+    directToolCalls: 1,
+    codeModeExecutions: 3,
+    codeModeToolCalls: 4,
+    averageCallsPerExecution: 4 / 3,
+    largestCodeModeExecution: 3,
+    averageTokensPerRoundTrip: 450,
+    averageRoundTripSeconds: 1.65,
+    roundTripsSaved: 0,
+    successRate: 0.8,
+  });
+  expect(stats.report(undefined, 0, 'a')).toMatchObject({
+    codeModeExecutions: 4,
+    codeModeToolCalls: 5,
+    averageRoundTripSeconds: 0.5,
+  });
+  expect(stats.report(1, 0, 'b')).toMatchObject({
+    directToolCalls: 0,
+    codeModeExecutions: 1,
+    codeModeToolCalls: 1,
+    averageCallsPerExecution: 1,
+    largestCodeModeExecution: 1,
+  });
+  expect(stats.report(1, 2, 'missing')).toMatchObject({
+    directToolCalls: 0,
+    codeModeExecutions: 0,
+    codeModeToolCalls: 0,
+    averageCallsPerExecution: 0,
+    largestCodeModeExecution: 0,
+    averageTokensPerRoundTrip: 0,
+    averageRoundTripSeconds: 0,
+  });
 });

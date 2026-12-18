@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -25,9 +26,7 @@ jobs:
       - run: npm run build
       - run: npm run benchmark
       - run: npm run test:transport
-      - run: npm pack
-      - run: npm install --prefix "$RUNNER_TEMP/m2c-install" --ignore-scripts ./mcp-to-codemode-0.1.0.tgz
-      - run: '"$RUNNER_TEMP/m2c-install/node_modules/.bin/mcp-to-codemode" --version'
+      - run: npm run test:package
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}-node${{ matrix.node }}
