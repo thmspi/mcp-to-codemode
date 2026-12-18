@@ -3,6 +3,7 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fchmodSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -168,6 +169,7 @@ export function atomicWrite(path: string, data: Buffer | string, mode = 0o600): 
   const fd = openSync(temporary, 'wx', mode);
   try {
     try {
+      fchmodSync(fd, mode);
       writeFileSync(fd, data);
       fsyncSync(fd);
     } finally {
@@ -179,7 +181,14 @@ export function atomicWrite(path: string, data: Buffer | string, mode = 0o600): 
   }
 }
 export function readConfig(path: string): Config {
-  return ConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  const contents = readFileSync(path, 'utf8');
+  let value: unknown;
+  try {
+    value = JSON.parse(contents);
+  } catch {
+    throw new Error('Invalid gateway configuration JSON');
+  }
+  return ConfigSchema.parse(value);
 }
 export function loadConfig(path: string, ancestors = new Set<string>()): Config {
   const absolute = resolve(path);

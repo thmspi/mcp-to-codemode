@@ -400,3 +400,135 @@ it('forwards credentials to the gateway and never writes their resolved values',
     disabled: false,
   });
 });
+it('validates malformed documents and normalizes explicit error messages', () => {
+  const options = { harness: 'kiro' as const, ...locations() };
+  const [path] = harnessPaths('kiro', options.project, options.home, options.env);
+  for (const raw of [
+    'null',
+    '[]',
+    '"string"',
+    '{"mcpServers":[]}',
+    '{"mcpServers":{"bad":null}}',
+    '{"mcpServers":{"bad":"x"}}',
+  ]) {
+    write(path, raw);
+    expect(() => setup({ ...options, dryRun: true })).toThrow('Expected configuration object');
+  }
+  expect(() => normalize('codex', { command: 'x', oauth: {} })).toThrow(
+    'Unsupported server settings: oauth',
+  );
+  expect(() => normalize('codex', { command: 'x', environment_id: 'remote' })).toThrow(
+    'Unsupported executor or exposure settings',
+  );
+  expect(() =>
+    normalize('codex', { command: 'x', tools: { a: { output_token_limit: 123 } } }),
+  ).toThrow('Unsupported per-tool settings');
+  expect(() => normalize('codex', { command: 'x', startup_readiness: 'catalog' })).toThrow(
+    'Unsupported harness-specific startup or schema settings',
+  );
+  expect(() =>
+    normalize('codex', { command: 'x', env_vars: [{ name: 'x', source: 'remote' }] }),
+  ).toThrow('Remote environment variables are unsupported');
+});
+it('stores exact profile identities, lock recovery, migration modes and journal ordering', async () => {
+  const { createHash } = await import('node:crypto');
+  const { chmodSync } = await import('node:fs');
+  const options = { harness: 'codex' as const, ...locations() };
+  const [user, local] = harnessPaths('codex', options.project, options.home, options.env);
+  write(user, '[mcp_servers.global]\ncommand="node"\n');
+  chmodSync(user, 0o640);
+  write(local, '[mcp_servers.local]\ncommand="node"\n');
+  const key = createHash('sha256').update(options.project).digest('hex').slice(0, 20);
+  const userProfile = join(options.state, 'profiles', 'codex-user.json'),
+    localProfile = join(options.state, 'profiles', `codex-${key}.json`),
+    journalDir = join(options.state, 'backups', `codex-all-${key}`);
+  write(join(options.state, 'setup.lock'), '99999999');
+  const report = setup(options);
+  expect(existsSync(join(options.state, 'setup.lock'))).toBe(false);
+  expect(report).toEqual({
+    action: 'migrated',
+    servers: ['global', 'local'],
+    files: [userProfile, user, localProfile, local],
+  });
+  expect(statSync(user).mode & 0o777).toBe(0o640);
+  const files = readdirSync(journalDir);
+  expect(files).toHaveLength(1);
+  const journal = join(journalDir, files[0]);
+  expect(statSync(journal).mode & 0o777).toBe(0o600);
+  expect(JSON.parse(readFileSync(journal, 'utf8')).status).toBe('complete');
+  write(join(journalDir, 'not-a-journal.txt'), 'invalid');
+  expect(setup({ ...options, undo: true }).files).toEqual([userProfile, user, localProfile, local]);
+  expect(statSync(user).mode & 0o777).toBe(0o640);
+  expect(JSON.parse(readFileSync(journal, 'utf8')).status).toBe('undone');
+  expect(setup({ ...options, undo: true })).toEqual({ action: 'nothing to undo', files: [] });
+});
+it('handles partial Kiro overrides, gateway collisions, and local header references', () => {
+  const options = { harness: 'kiro' as const, ...locations() };
+  const [user, local] = harnessPaths('kiro', options.project, options.home, options.env);
+  write(
+    user,
+    JSON.stringify({
+      mcpServers: {
+        a: { command: 'node' },
+        b: { disabled: true },
+        auth: {
+          url: 'https://example.com',
+          env: { LOCAL: `\${ORIGIN}` },
+          headers: { X: `\${LOCAL}` },
+        },
+      },
+    }),
+  );
+  write(local, JSON.stringify({ mcpServers: { a: { disabledTools: ['blocked'] } } }));
+  expect(() => setup({ ...options, scope: 'project' })).toThrow(
+    'Migrate user configuration first or use --scope all',
+  );
+  setup(options);
+  const parsed = JSON.parse(readFileSync(user, 'utf8'));
+  expect(parsed.mcpServers[GATEWAY].env).toEqual({
+    MCP_TO_CODEMODE_HOME: options.state,
+    ORIGIN: `\${ORIGIN}`,
+  });
+  const project = JSON.parse(readFileSync(local, 'utf8'));
+  expect(loadConfig(project.mcpServers[GATEWAY].args[3]).servers.a).toMatchObject({
+    command: 'node',
+    disabledTools: ['blocked'],
+  });
+  parsed.mcpServers[GATEWAY].args = ['unrelated'];
+  write(user, JSON.stringify(parsed));
+  expect(() => setup(options)).toThrow(`Gateway name already in use: ${user}`);
+});
+it('recovers partially written migration journals without clobbering unrelated edits', () => {
+  const root = temporary(),
+    backups = join(root, 'backups'),
+    directory = join(backups, 'txn'),
+    one = join(root, 'one'),
+    two = join(root, 'two');
+  write(one, 'old');
+  write(two, 'old');
+  const changes: Change[] = [
+    { path: one, before: encode('old'), after: encode('new'), beforeMode: 0o600, afterMode: 0o600 },
+    { path: two, before: encode('old'), after: encode('new'), beforeMode: 0o600, afterMode: 0o600 },
+  ];
+  persist(directory, changes);
+  const file = readdirSync(directory)[0];
+  const path = join(directory, file);
+  const record = JSON.parse(readFileSync(path, 'utf8'));
+  record.status = 'pending';
+  write(path, JSON.stringify(record));
+  write(one, 'old');
+  write(two, 'third-party');
+  expect(() => recover(backups)).toThrow(`Configuration changed since migration: ${two}`);
+  expect(readFileSync(one, 'utf8')).toBe('old');
+  expect(readFileSync(two, 'utf8')).toBe('third-party');
+  write(two, 'new');
+  recover(backups);
+  expect(readFileSync(two, 'utf8')).toBe('old');
+  expect(JSON.parse(readFileSync(path, 'utf8')).status).toBe('rolled_back');
+});
+it('redacts malformed harness configuration parse errors', () => {
+  const options = { harness: 'kiro' as const, ...locations() };
+  const [path] = harnessPaths('kiro', options.project, options.home, options.env);
+  write(path, '{"env":"secret"');
+  expect(() => setup({ ...options, dryRun: true })).toThrow('Invalid harness configuration');
+});

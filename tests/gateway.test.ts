@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ConfigSchema, ServerSchema } from '../src/config.ts';
 import { runEngine } from '../src/engine.ts';
 import { Connection, Gateway, transportFor } from '../src/gateway.ts';
-import { invocation, Stats } from '../src/stats.ts';
+import { invocation, payloadBytes, Stats } from '../src/stats.ts';
 import { temporary } from './helpers.ts';
 
 function fixture() {
@@ -390,4 +390,195 @@ it('publishes the stable MCP API contract', async () => {
     await server.close();
     await gateway.close();
   }
+});
+
+it('enforces every dispatch input and execution output boundary', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const native = { content: [{ type: 'text' as const, text: 'ok' }], isError: false };
+  const limits = ConfigSchema.parse({
+    limits: { maxCodeBytes: 8, maxResultBytes: 2, maxOutputBytes: 150 },
+  }).limits;
+  const runner = vi.fn(async () => ({ result: 3, logs: [] }));
+  const gateway = new Gateway(
+    ConfigSchema.parse({ servers: { x: { command: 'x' } }, limits }),
+    stats,
+    runner,
+  );
+  const connection = gateway.connections.get('x');
+  if (!connection) throw new Error('Missing fixture');
+  const call = vi.spyOn(connection, 'call').mockResolvedValue(native);
+  const event = invocation('test', {});
+  for (const [server, tool, args] of [
+    [42, 'y', {}],
+    ['x', 42, {}],
+    ['x', 'y', null],
+    ['x', 'y', []],
+    ['x', 'y', 'x'],
+  ])
+    expect(await gateway.dispatch(server as string, tool as string, args, event)).toEqual({
+      content: [{ type: 'text', text: 'Tool call requires server, tool and arguments object' }],
+      isError: true,
+    });
+  expect(await gateway.dispatch('no', 'y', {}, event)).toEqual({
+    content: [{ type: 'text', text: 'Unknown or disabled server' }],
+    isError: true,
+  });
+  expect(await gateway.dispatch('x', 'y', {}, event)).toEqual(native);
+  expect(call).toHaveBeenLastCalledWith('y', {}, event, 'x', 2, undefined);
+  expect(await gateway.dispatch('x', 'y', { a: 1 }, event)).toEqual({
+    content: [{ type: 'text', text: 'Arguments exceed configured size limit' }],
+    isError: true,
+  });
+  expect(await gateway.execute('return 3', 'json', event)).toMatchObject({
+    structuredContent: { result: 3 },
+  });
+  expect(await gateway.execute('return 33', 'json', event)).toEqual({
+    content: [{ type: 'text', text: 'Code exceeds configured size limit' }],
+    isError: true,
+  });
+  for (const value of [null, 1, {}, { content: 'bad' }]) {
+    runner.mockResolvedValueOnce({ result: value as number, logs: [] });
+    expect(await gateway.execute('return 3', 'mcp', event)).toEqual({
+      content: [{ type: 'text', text: 'Expected a native MCP result' }],
+      isError: true,
+    });
+  }
+  runner.mockResolvedValueOnce({
+    result: { ...native, _meta: { private: 'x' } } as unknown as number,
+    logs: [],
+  });
+  expect(await gateway.execute('return 3', 'mcp', event)).toEqual(native);
+  runner.mockResolvedValueOnce({ result: 'x'.repeat(500) as unknown as number, logs: [] });
+  expect(await gateway.execute('return 3', 'json', event)).toEqual({
+    content: [{ type: 'text', text: 'Final result exceeds output limit' }],
+    isError: true,
+  });
+  call.mockRestore();
+  await gateway.close();
+});
+it('waits for cancelled upstream RPCs and records successes and errors accurately', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const response = { content: [{ type: 'text' as const, text: 'ok' }], isError: false };
+  let observed: AbortSignal | undefined,
+    completed = false;
+  const gateway = new Gateway(
+    ConfigSchema.parse({}),
+    stats,
+    async (_code, _limits, bridge, signal) => {
+      observed = signal;
+      void bridge('a', 'b', {});
+      return { result: 1, logs: [] };
+    },
+  );
+  const dispatch = vi
+    .spyOn(gateway, 'dispatch')
+    .mockImplementation(async (_server, _tool, _args, _event, signal) => {
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener('abort', () => resolve(), { once: true }),
+      );
+      completed = true;
+      return response;
+    });
+  const event = invocation('test', {});
+  expect((await gateway.execute('return 1', 'json', event)).structuredContent).toEqual({
+    result: 1,
+  });
+  expect(observed?.aborted).toBe(true);
+  expect(completed).toBe(true);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const record = vi.spyOn(stats, 'record');
+  expect(await gateway.measured('call_tool', {}, async () => response)).toEqual(response);
+  expect(record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ method: 'call_tool', requestBytes: 2 }),
+    response,
+    true,
+  );
+  expect(
+    await gateway.measured('call_tool', {}, async () => {
+      throw new Error('fail');
+    }),
+  ).toEqual({ content: [{ type: 'text', text: 'fail' }], isError: true });
+  expect(record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ method: 'call_tool' }),
+    { content: [{ type: 'text', text: 'fail' }], isError: true },
+    false,
+  );
+});
+it('checks cleanup failures and the maximum schema request size', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const gateway = new Gateway(
+    ConfigSchema.parse({ servers: { a: { command: 'x' }, b: { command: 'y' } } }),
+    stats,
+  );
+  const a = gateway.connections.get('a'),
+    b = gateway.connections.get('b');
+  if (!a || !b) throw new Error('Missing fixtures');
+  const ar = vi.spyOn(a, 'refresh').mockResolvedValue(),
+    br = vi.spyOn(b, 'refresh').mockResolvedValue();
+  a.catalog.set('x', { name: 'x', inputSchema: { type: 'object' } });
+  expect(
+    await gateway.getToolSchema(
+      Array.from({ length: 100 }, () => ({ server: 'a', name: 'x' })),
+      'json',
+      true,
+    ),
+  ).toMatchObject({
+    missing: [],
+    tools: Array.from({ length: 100 }, () => ({
+      server: 'a',
+      name: 'x',
+      inputSchema: { type: 'object' },
+    })),
+  });
+  expect(ar).toHaveBeenCalledTimes(1);
+  expect(ar).toHaveBeenCalledWith(true);
+  expect(br).not.toHaveBeenCalled();
+  await expect(
+    gateway.getToolSchema(Array.from({ length: 101 }, () => ({ server: 'a', name: 'x' }))),
+  ).rejects.toThrow('Request between 1 and 100 tool schemas');
+  await expect(gateway.searchTools('', undefined, 1.5)).rejects.toThrow(
+    'limit must be between 1 and 100',
+  );
+  await expect(gateway.searchTools('', undefined, 101)).rejects.toThrow(
+    'limit must be between 1 and 100',
+  );
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
+    ac = vi.spyOn(a, 'close').mockRejectedValueOnce(new Error('fail')),
+    bc = vi.spyOn(b, 'close').mockResolvedValue();
+  await gateway.close();
+  expect(ac).toHaveBeenCalledTimes(1);
+  expect(bc).toHaveBeenCalledTimes(1);
+  expect(stderr).toHaveBeenLastCalledWith('One or more upstream connections failed to close\n');
+  stderr.mockRestore();
+});
+it('accepts equal resource limits and rejects any further cumulative results', async () => {
+  const native = { content: [{ type: 'text' as const, text: 'ok' }], isError: false };
+  const size = payloadBytes(native);
+  const script = {
+    result: [
+      native,
+      { content: [{ type: 'text', text: 'Cumulative result limit exceeded' }], isError: true },
+    ],
+    logs: [],
+  };
+  const gateway = new Gateway(
+    ConfigSchema.parse({
+      limits: { memoryBytes: size, maxCalls: 3, maxOutputBytes: payloadBytes(script) },
+    }),
+    new Stats(join(temporary(), 'stats.sqlite')),
+    async (_code, _limits, bridge) => ({
+      result: [await bridge('x', 'y', {}), await bridge('x', 'y', {})],
+      logs: [],
+    }),
+  );
+  const call = vi.spyOn(gateway, 'dispatch').mockResolvedValue(native);
+  const response = await gateway.execute('return 0', 'json', invocation('test', {}));
+  expect(response.structuredContent).toEqual({ result: script.result });
+  expect(call).toHaveBeenCalledTimes(1);
+  const output = { content: [{ type: 'text' as const, text: 'one' }] };
+  const measured = new Gateway(
+    ConfigSchema.parse({ limits: { maxOutputBytes: payloadBytes(output) } }),
+    new Stats(join(temporary(), 'stats.sqlite')),
+  );
+  expect(await measured.measured('test', {}, async () => output)).toEqual(output);
 });

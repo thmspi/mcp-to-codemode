@@ -346,3 +346,85 @@ it('ranks and limits discovery results deterministically', async () => {
   });
   await gateway.close();
 });
+it('refreshes unknown tool names and preserves the cache on ordinary discovery', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const factory = vi.fn(() => ({}) as never);
+  const gateway = new Gateway(
+    ConfigSchema.parse({ servers: { a: { command: 'x' } }, limits: { maxResultBytes: 12 } }),
+    stats,
+    undefined,
+    factory,
+  );
+  expect(await gateway.listServers()).toEqual({
+    servers: [{ server: 'a', status: 'pending', toolCount: 0 }],
+  });
+  expect(factory).not.toHaveBeenCalled();
+  await gateway.initialize();
+  expect(factory).not.toHaveBeenCalled();
+  const loading = gateway.refresh();
+  const client = last();
+  client.listTools.mockResolvedValue({ tools: [{ ...tool, title: 'Needle title' }] });
+  await loading;
+  expect(factory).toHaveBeenCalledWith(gateway.config.servers.a, 1024 * 1024 + 65536);
+  expect((await gateway.searchTools('NEEDLE')).tools).toEqual([
+    { server: 'a', name: 'echo', description: 'Echo keys' },
+  ]);
+  expect(client.listTools).toHaveBeenCalledTimes(1);
+  await gateway.searchTools('needle', 'a', 20, false, true);
+  expect(client.listTools).toHaveBeenCalledTimes(2);
+  await gateway.getToolSchema([{ server: 'a', name: 'echo' }]);
+  expect(client.listTools).toHaveBeenCalledTimes(2);
+  await gateway.getToolSchema([{ server: 'a', name: 'echo' }], 'typescript', true);
+  expect(client.listTools).toHaveBeenCalledTimes(3);
+  client.listTools.mockResolvedValueOnce({ tools: [tool, { ...tool, name: 'new' }] });
+  const event = invocation('test', {});
+  const output = await gateway.dispatch('a', 'new', { x: 1 }, event);
+  expect(output.isError).toBe(true);
+  expect(client.callTool).toHaveBeenCalledWith(
+    { name: 'new', arguments: { x: 1 } },
+    expect.objectContaining({ timeout: 60000 }),
+  );
+  expect(client.listTools).toHaveBeenCalledTimes(4);
+  const missing = await gateway.dispatch('a', 'missing', { x: 1 }, event);
+  expect(missing).toEqual({
+    content: [{ type: 'text', text: 'Unknown upstream tool' }],
+    isError: true,
+  });
+  expect(client.listTools).toHaveBeenCalledTimes(5);
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  await gateway.close();
+  expect(stderr).not.toHaveBeenCalled();
+  stderr.mockRestore();
+});
+it('limits concurrency between distinct MCP servers', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const gateway = new Gateway(
+    ConfigSchema.parse({
+      servers: { a: { command: 'x' }, b: { command: 'y' } },
+      limits: { parallelServers: 1, maxResultBytes: 2 * 1024 * 1024 },
+    }),
+    stats,
+    undefined,
+    () => ({}) as never,
+  );
+  const a = gateway.connections.get('a'),
+    b = gateway.connections.get('b');
+  if (!a || !b) throw new Error('Missing fixture');
+  let release!: () => void;
+  const first = vi.spyOn(a, 'call').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ content: [] });
+      }),
+  );
+  const second = vi.spyOn(b, 'call').mockResolvedValue({ content: [] });
+  const event = invocation('test', {});
+  const one = gateway.dispatch('a', 'x', {}, event),
+    two = gateway.dispatch('b', 'x', {}, event);
+  await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+  expect(second).not.toHaveBeenCalled();
+  release();
+  await Promise.all([one, two]);
+  expect(second).toHaveBeenCalledTimes(1);
+  await gateway.close();
+});

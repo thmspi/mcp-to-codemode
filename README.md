@@ -123,6 +123,16 @@ npm run coverage
 npm run mutation
 npm run build
 npm run benchmark
+npm run test:transport
 ```
 
 CI checks Biome formatting and linting, TypeScript compilation, Vitest (90% statements, branches, functions and lines), StrykerJS (90% mutation score), Semgrep TypeScript/security-audit rules and Trivy high/critical vulnerabilities, secrets and misconfigurations. The npm tarball is built and smoke-tested in CI.
+
+With Semgrep and Trivy installed locally, run the security gates independently:
+
+```sh
+semgrep scan --config p/typescript --config p/security-audit --error --metrics=off src
+trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --include-dev-deps \
+  --skip-dirs node_modules --skip-dirs dist --skip-dirs coverage --skip-dirs reports \
+  --skip-dirs .stryker-tmp --exit-code 1 .
+```

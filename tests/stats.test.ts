@@ -119,3 +119,41 @@ it('rolls back failed metric transactions and closes database handles', async ()
   );
   expect(stats.report(undefined, 0).modelLatencySeconds).toBe(0);
 });
+it('applies the time range to both counters and upstream breakdowns', async () => {
+  const { vi } = await import('vitest');
+  const clock = vi.spyOn(Date, 'now');
+  const base = 1_800_000_000_000;
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  try {
+    clock.mockReturnValue(base - 2 * 86400000);
+    const old = invocation('codemode', {});
+    old.upstream.push({
+      server: 'old',
+      elapsedMs: 1,
+      requestBytes: 1,
+      responseBytes: 1,
+      success: true,
+    });
+    stats.record(old, {}, true);
+    clock.mockReturnValue(base);
+    const recent = invocation('call_tool', {});
+    recent.upstream.push({
+      server: 'recent',
+      elapsedMs: 2,
+      requestBytes: 2,
+      responseBytes: 2,
+      success: true,
+    });
+    stats.record(recent, {}, true);
+    expect(stats.report(1)).toMatchObject({
+      gatewayCalls: 1,
+      upstreamCalls: 1,
+      methods: { call_tool: 1 },
+      servers: { recent: { count: 1 } },
+    });
+    expect(Object.keys(stats.report(1).servers)).toEqual(['recent']);
+    expect(stats.report(3).gatewayCalls).toBe(2);
+  } finally {
+    clock.mockRestore();
+  }
+});

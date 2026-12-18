@@ -163,3 +163,8 @@ it('locks down public default settings and rejects malformed values', () => {
   expect(() => ServerSchema.parse({ command: '' })).toThrow();
   expect(() => ServerSchema.parse({ transport: 'unsupported' })).toThrow();
 });
+it('does not disclose invalid configuration bytes', () => {
+  const path = join(temporary(), 'bad.json');
+  writeFileSync(path, '{"env":"private"');
+  expect(() => loadConfig(path)).toThrow('Invalid gateway configuration JSON');
+});

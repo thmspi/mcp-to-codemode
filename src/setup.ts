@@ -55,9 +55,15 @@ export function harnessPaths(
     : [join(home, '.kiro', 'settings', 'mcp.json'), join(project, '.kiro', 'settings', 'mcp.json')];
 }
 function document(harness: Harness, bytes?: Buffer) {
-  const data = bytes
-    ? object(harness === 'codex' ? parseToml(bytes.toString()) : JSON.parse(bytes.toString()))
-    : {};
+  let value: unknown = {};
+  if (bytes) {
+    try {
+      value = harness === 'codex' ? parseToml(bytes.toString()) : JSON.parse(bytes.toString());
+    } catch {
+      throw new Error('Invalid harness configuration');
+    }
+  }
+  const data = object(value);
   const key = harness === 'codex' ? 'mcp_servers' : 'mcpServers';
   const entries = object(data[key] ?? {});
   data[key] = entries;
@@ -300,13 +306,19 @@ function gatewayEntry(
   const variables = new Set<string>();
   for (const server of Object.values(servers)) {
     if (!server.enabled) continue;
-    for (const variable of [...server.envVars, ...Object.values(server.envHeaders)])
-      variables.add(variable);
-    if (server.bearerTokenEnvVar) variables.add(server.bearerTokenEnvVar);
+    for (const variable of server.envVars) variables.add(variable);
+    for (const variable of [...Object.values(server.envHeaders), server.bearerTokenEnvVar]) {
+      if (variable && !Object.hasOwn(server.env, variable)) variables.add(variable);
+    }
     if (server.expandEnv) {
-      for (const value of [...Object.values(server.env), ...Object.values(server.headers)]) {
+      for (const value of Object.values(server.env)) {
         for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g))
           variables.add(match[1]);
+      }
+      for (const value of Object.values(server.headers)) {
+        for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+          if (!Object.hasOwn(server.env, match[1])) variables.add(match[1]);
+        }
       }
     }
   }
