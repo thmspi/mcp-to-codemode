@@ -1,5 +1,5 @@
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.ts';
 import { configure } from '../src/config-menu.ts';
@@ -20,21 +20,21 @@ it('guides adding all transports, toggles, navigates, confirms removal and shows
     ['space', 'd', 'a', 'a', 'a', 'a', 'down', 'down', 'down', 'space', 'up', 'd', 'd', 'q'],
     [
       '',
-      'local',
-      '',
-      'node',
+      ' local ',
+      ' ',
+      ' node ',
       '["server.js"]',
       '["TOKEN"]',
-      'remote',
-      'http',
-      'https://example.com/mcp',
-      'TOKEN',
+      ' remote ',
+      ' http ',
+      ' https://example.com/mcp ',
+      ' TOKEN ',
       'legacy',
       'sse',
       'https://example.com/sse',
       '',
       'n',
-      'Y',
+      ' Y ',
     ],
   );
   await configure(path, io);
@@ -56,6 +56,30 @@ it('guides adding all transports, toggles, navigates, confirms removal and shows
   expect(io.write.mock.calls.flat().join('')).toContain(path);
   expect(io.write.mock.calls.flat().join('')).toContain('❯ [ ] legacy');
   expect(io.write.mock.calls.flat().join('')).toContain('No servers configured.');
+  expect(io.write.mock.calls.flat()).toContain(`\nServer configuration — ${path}\n\n`);
+  expect(io.write.mock.calls.flat()).toContain(
+    '\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n',
+  );
+  expect(io.write.mock.calls.flat()).toContain('  [✓] local\n');
+  expect(io.write.mock.calls.flat()).toContain('❯ [✓] remote\n');
+  expect(io.ask.mock.calls.flat()).toEqual([
+    'Server name (empty cancels): ',
+    'Server name (empty cancels): ',
+    'Transport [stdio/http/sse] (default stdio): ',
+    'Command: ',
+    'Arguments (JSON array, default []): ',
+    'Forward environment variables (JSON array, default []): ',
+    'Server name (empty cancels): ',
+    'Transport [stdio/http/sse] (default stdio): ',
+    'Server URL: ',
+    'Bearer token environment variable (optional): ',
+    'Server name (empty cancels): ',
+    'Transport [stdio/http/sse] (default stdio): ',
+    'Server URL: ',
+    'Bearer token environment variable (optional): ',
+    'Remove remote? [y/N] ',
+    'Remove remote? [y/N] ',
+  ]);
 });
 
 it('disables inherited servers without changing their parent or losing overrides', async () => {
@@ -76,6 +100,9 @@ it('disables inherited servers without changing their parent or losing overrides
   expect(loadConfig(path).servers.override).toMatchObject({ command: 'local', enabled: true });
   expect(readFileSync(parent, 'utf8')).toBe(contents);
   expect(io.write.mock.calls.flat().join('')).toContain('inherited (inherited)');
+  expect(io.write.mock.calls.flat()).toContain('❯ [ ] inherited\n');
+  expect(io.write.mock.calls.flat()).toContain('❯ [ ] override\n');
+  expect(io.write.mock.calls.flat().join('')).not.toContain('override (inherited)');
 });
 
 it('validates edits and failed additions before changing the persisted configuration', async () => {
@@ -148,5 +175,70 @@ it('rejects invalid initial files and external changes, and preserves disabled i
   expect(readFileSync(path, 'utf8')).toBe('{"version":1}');
   expect(io.ask.mock.calls.flat().join('')).toContain('Configuration changed on disk');
   writeFileSync(path, '{"servers":{"bad":{}}}');
+  await expect(configure(path, menu([]))).rejects.toThrow();
+});
+
+it('keeps new server defaults, trims optional prompts and redraws selections after deletion', async () => {
+  const path = join(temporary(), 'config.json');
+  const io = menu(
+    ['up', 'down', 'x', 'a', 'a', 'a', 'a', 'down', 'space', 'down', 'd', 'q'],
+    [
+      ' ',
+      'one',
+      'stdio',
+      'node',
+      ' ',
+      ' ',
+      'two',
+      'http',
+      ' https://example.com ',
+      ' TOKEN ',
+      'three',
+      'sse',
+      'https://example.com/sse',
+      ' ',
+      'y',
+    ],
+  );
+  await configure(path, io);
+  const { servers } = loadConfig(path);
+  expect(servers.one).toMatchObject({ args: [], envVars: [], enabled: true });
+  expect(servers.two).toMatchObject({
+    transport: 'http',
+    url: 'https://example.com',
+    bearerTokenEnvVar: 'TOKEN',
+    enabled: false,
+  });
+  expect(servers.three).toBeUndefined();
+  expect(io.write.mock.calls.flat()).toContain('❯ [ ] two\n');
+  expect(io.write.mock.calls.flat()).toContain('  [✓] three\n');
+  expect(io.edit).not.toHaveBeenCalled();
+});
+
+it('edits an absent file and cleans up private drafts, even if the editor deletes them', async () => {
+  const path = join(temporary(), 'config.json');
+  const edit = vi
+    .fn<(draft: string) => void>()
+    .mockImplementationOnce((draft) => {
+      expect(JSON.parse(readFileSync(draft, 'utf8'))).toEqual({ version: 1, servers: {} });
+      expect(statSync(dirname(draft)).mode & 0o777).toBe(0o700);
+      expect(statSync(draft).mode & 0o777).toBe(0o600);
+      unlinkSync(draft);
+    })
+    .mockImplementationOnce((draft) => {
+      expect(existsSync(path)).toBe(false);
+      writeFileSync(draft, '{"version":1}');
+    });
+  const io = menu(['e', 'e', 'q'], [''], edit);
+  await configure(path, io);
+  expect(readFileSync(path, 'utf8')).toBe('{"version":1}');
+  expect(io.ask.mock.calls.flat()).toContain(
+    'Error: Editor removed the configuration. Press Enter to continue.',
+  );
+  expect(io.write.mock.calls.flat()).toContain(
+    `Editing a copy of ${path}; close the editor to validate and save.\n`,
+  );
+  for (const [draft] of edit.mock.calls) expect(existsSync(dirname(draft))).toBe(false);
+  writeFileSync(path, '{"unknown":true}');
   await expect(configure(path, menu([]))).rejects.toThrow();
 });

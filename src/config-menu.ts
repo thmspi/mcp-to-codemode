@@ -89,7 +89,6 @@ async function addServer(io: MenuIO, servers: Record<string, unknown>) {
           bearerTokenEnvVar:
             (await io.ask('Bearer token environment variable (optional): ')).trim() || undefined,
         };
-  ServerSchema.parse(server);
   return { name, server };
 }
 

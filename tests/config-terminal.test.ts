@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { formatStats, main } from '../src/cli.ts';
 import { configure } from '../src/config-menu.ts';
+import { Stats } from '../src/stats.ts';
 import { paint } from '../src/terminal.ts';
 import { temporary } from './helpers.ts';
 
@@ -51,6 +53,12 @@ it('drives the terminal, honors editor priority and restores raw mode', async ()
   vi.stubEnv('NO_COLOR', undefined);
   try {
     expect(paint('green', 'hello')).toBe('\x1b[32mhello\x1b[39m');
+    const report = new Stats(join(temporary(), 'stats.sqlite')).report();
+    const formatted = formatStats(report);
+    expect(formatted).toContain('\x1b[1mMCP-to-CodeMode statistics\x1b[22m');
+    expect(formatted).toContain('\x1b[1m\x1b[32mEstimated round trips saved');
+    expect(formatted).toContain('\x1b[90m(~0 tokens per tool round trip)\x1b[39m');
+    expect(formatted).toContain('\x1b[90m(~0.00s per tool round trip)\x1b[39m');
     vi.stubEnv('NO_COLOR', '');
     expect(paint('green', 'hello')).toBe('hello');
     await configure(join(temporary(), 'config.json'));
@@ -95,9 +103,20 @@ it('drives the terminal, honors editor priority and restores raw mode', async ()
     );
     input.isTTY = true;
     output.isTTY = false;
+    vi.stubEnv('NO_COLOR', undefined);
+    expect(paint('green', 'hello')).toBe('hello');
     await expect(configure(join(temporary(), 'config.json'))).rejects.toThrow(
       'interactive terminal',
     );
+    output.isTTY = true;
+    const explicit = join(temporary(), 'custom.json');
+    keys.push({ name: 'q' }, { name: 'q' });
+    expect(await main(['config', '--config', explicit])).toBe(0);
+    expect(output.write.mock.calls.flat().join('')).toContain(explicit);
+    const state = temporary();
+    vi.stubEnv('MCP_TO_CODEMODE_HOME', state);
+    expect(await main(['config'])).toBe(0);
+    expect(output.write.mock.calls.flat().join('')).toContain(join(state, 'config.json'));
   } finally {
     stdin.mockRestore();
     stdout.mockRestore();
