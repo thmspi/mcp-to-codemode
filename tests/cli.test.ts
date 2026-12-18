@@ -183,28 +183,11 @@ it('generates zsh completion and rejects invalid shell arguments', async () => {
     expect(await main(['completion', 'zsh'])).toBe(0);
     const script = log.mock.calls.at(-1)?.[0];
     expect(script).toContain('#compdef mcp-to-codemode');
-    for (const fragment of [
-      'serv:',
-      'config:',
-      'setup:',
-      'stats:',
-      'completion:',
-      '--profile',
-      '--config',
-      '--scope',
-      '--project',
-      '--days',
-      '--model-latency',
-      '--dry-run',
-      '--undo',
-      '--json',
-      'codex kiro',
-      'user project all',
-      '(zsh)',
-      '_files',
-      '_directories',
-    ])
-      expect(script).toContain(fragment);
+    expect(script).toContain("'1:command:(serv config setup stats completion)'");
+    expect(script).toContain('--help');
+    expect(script).toContain('--version');
+    expect(script).not.toContain('--scope');
+    expect(script).not.toContain('--profile');
     for (const args of [['completion'], ['completion', 'bash'], ['completion', 'zsh', 'extra']])
       expect(await main(args)).toBe(1);
     expect(error).toHaveBeenLastCalledWith('mcp-to-codemode: Expected completion zsh');

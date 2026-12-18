@@ -129,9 +129,8 @@ fpath=(~/.zfunc $fpath)
 autoload -Uz compinit && compinit
 ```
 
-Restart your shell to complete commands, flags, setup scopes, shell names and
-configuration paths. Terminal colors are automatically disabled when redirected
-or when `NO_COLOR` is set.
+Restart your shell to complete top-level commands and global flags. Terminal
+colors are automatically disabled when redirected or when `NO_COLOR` is set.
 
 ## Statistics
 
