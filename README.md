@@ -177,6 +177,8 @@ trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --include-dev
 
 ## Releases
 
+See the [changelog](https://github.com/thmspi/mcp-to-codemode/blob/main/CHANGELOG.md) for user-facing changes in each version.
+
 The release workflow runs the quality gates and publishes the verified tarball
 when a `v<VERSION>` tag matches `package.json`. Configure npm trusted publishing
 for `thmspi/mcp-to-codemode` with the workflow filename `release.yml` in the npm

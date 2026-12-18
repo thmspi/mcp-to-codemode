@@ -1,0 +1,24 @@
+# Changelog
+
+## [0.1.1] — Unreleased
+
+### Fixed
+
+- Redraw the interactive server menu in a single terminal screen and restore the original screen on exit.
+- Open the nearest migrated project profile or migrated user profile by default so imported servers are visible immediately after setup.
+- Include profile paths in migration reports, including when the configuration is already up to date.
+- Suppress the Node.js SQLite experimental warning while preserving other warnings.
+
+## [0.1.0] — 2026-12-18
+
+### Added
+
+- Local MCP gateway with tool discovery, direct tool calls and sandboxed TypeScript CodeMode execution.
+- Migration and undo for Codex and Kiro user and project configurations.
+- Interactive server management for stdio, HTTP and SSE transports.
+- Local SQLite usage statistics, including observed token and round-trip time estimates, execution sizes and JSON reporting.
+- Top-level zsh command and flag completion.
+- Public npm package, MIT license, production-only tarball and GitHub Actions trusted publishing.
+
+[0.1.1]: https://github.com/thmspi/mcp-to-codemode/compare/940832529897ac172c48da681af17d6f44e9cc9c...HEAD
+[0.1.0]: https://www.npmjs.com/package/@thmspi/mcp-to-codemode/v/0.1.0
