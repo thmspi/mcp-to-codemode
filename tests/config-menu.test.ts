@@ -65,6 +65,9 @@ it('guides adding all transports, toggles, navigates, confirms removal and shows
   expect(io.write.mock.calls.flat()).toContain(
     '\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n',
   );
+  expect(io.write.mock.calls.flat()).toContain(
+    'vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n',
+  );
   expect(io.write.mock.calls.flat()).toContain('  [✓] local\n');
   expect(io.write.mock.calls.flat()).toContain('❯ [✓] remote\n');
   expect(io.ask.mock.calls.flat()).toEqual([
@@ -254,4 +257,16 @@ it('restores the original terminal screen when reading keys fails', async () => 
   await expect(configure(join(temporary(), 'config.json'), io)).rejects.toThrow('input closed');
   expect(io.write.mock.calls[0]).toEqual(['\x1b[?1049h']);
   expect(io.write.mock.calls.at(-1)).toEqual(['\x1b[?1049l']);
+});
+
+it('leaves configuration unchanged when the editor exits without saving', async () => {
+  const path = join(temporary(), 'config.json');
+  const io = menu(['e', 'q']);
+  await configure(path, io);
+  expect(existsSync(path)).toBe(false);
+  const original = '{"servers":{"s":{"command":"node"}}}';
+  writeFileSync(path, original);
+  const existing = menu(['e', 'q']);
+  await configure(path, existing);
+  expect(readFileSync(path, 'utf8')).toBe(original);
 });

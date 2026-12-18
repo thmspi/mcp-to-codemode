@@ -138,6 +138,7 @@ export async function configure(file: string, io: MenuIO = terminal()): Promise<
         );
       }
       io.write('\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n');
+      io.write('vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n');
       const key = await io.key();
       if (key.name === 'q' || (key.ctrl && key.name === 'c')) break;
       if (key.name === 'up') selected = Math.max(0, selected - 1);
@@ -167,12 +168,13 @@ export async function configure(file: string, io: MenuIO = terminal()): Promise<
           const directory = mkdtempSync(join(tmpdir(), 'm2c-config-'));
           try {
             const draft = join(directory, basename(path));
-            atomicWrite(draft, saved ?? `${JSON.stringify(raw, null, 2)}\n`);
+            const initial = saved?.toString('utf8') ?? `${JSON.stringify(raw, null, 2)}\n`;
+            atomicWrite(draft, initial);
             io.write(`Editing a copy of ${path}; close the editor to validate and save.\n`);
             io.edit(draft);
             const contents = readOptional(draft)?.toString('utf8');
             if (contents === undefined) throw new Error('Editor removed the configuration');
-            save(parseConfig(contents), contents);
+            if (contents !== initial) save(parseConfig(contents), contents);
           } finally {
             rmSync(directory, { recursive: true, force: true });
           }

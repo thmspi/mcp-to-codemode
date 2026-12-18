@@ -43,7 +43,9 @@ Run `mcp-to-codemode config` to manage the gateway's servers interactively, or
 use `--config FILE` to choose another gateway configuration. Use the arrow keys
 to select a server, Space to enable or disable it, `a` to add via guided prompts,
 `d` to remove with confirmation, `e` to open a private editable copy of the JSON
-configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. The menu displays
+configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. In vi, press Esc,
+then type `:q` to exit, `:wq` to save and exit, or `:q!` to discard changes,
+and press Enter. The menu displays
 its absolute configuration path. Valid changes are saved atomically. Removing
 an inherited server creates a local disabled override in the child profile.
 The menu opens the nearest migrated project profile, then the migrated user profile,
