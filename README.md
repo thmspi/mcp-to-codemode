@@ -2,7 +2,7 @@
 
 ![MCP-to-CodeMode banner](https://raw.githubusercontent.com/thmspi/mcp-to-codemode/main/assets/Banner.png)
 
-[![npm version](https://img.shields.io/npm/v/mcp-to-codemode)](https://www.npmjs.com/package/mcp-to-codemode) [![Quality gates](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml/badge.svg)](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/thmspi/mcp-to-codemode/blob/main/LICENSE)
+[![npm version](https://img.shields.io/npm/v/@thmspi/mcp-to-codemode)](https://www.npmjs.com/package/@thmspi/mcp-to-codemode) [![Quality gates](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml/badge.svg)](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/thmspi/mcp-to-codemode/blob/main/LICENSE)
 
 An installable, local MCP gateway that makes tools available as a searchable TypeScript API. Chain calls, process intermediate results and return only the useful output. For a single upstream call, use the gateway's `call_tool` fast path.
 
@@ -11,11 +11,11 @@ An installable, local MCP gateway that makes tools available as a searchable Typ
 Requires Node.js 22.13+ on macOS or Linux.
 
 ```sh
-npm install -g mcp-to-codemode
+npm install -g @thmspi/mcp-to-codemode
 mcp-to-codemode --help
 ```
 
-Run `npx mcp-to-codemode --help` to try the CLI without a global installation.
+Run `npx @thmspi/mcp-to-codemode --help` to try the CLI without a global installation.
 
 ## Migrate Codex or Kiro
 

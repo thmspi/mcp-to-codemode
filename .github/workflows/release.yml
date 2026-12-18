@@ -29,4 +29,7 @@ jobs:
         with:
           name: package-ubuntu-latest-node24
       - name: Publish verified package
-        run: npm publish "mcp-to-codemode-$(node -p 'require("./package.json").version').tgz" --access public
+        run: |
+          set -- *.tgz
+          test "$#" -eq 1
+          npm publish "$1" --access public

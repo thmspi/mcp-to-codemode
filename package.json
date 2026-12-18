@@ -1,5 +1,5 @@
 {
-  "name": "mcp-to-codemode",
+  "name": "@thmspi/mcp-to-codemode",
   "version": "0.1.0",
   "description": "Local MCP gateway for sandboxed TypeScript workflows and usage statistics",
   "type": "module",
@@ -53,5 +53,8 @@
   "homepage": "https://github.com/thmspi/mcp-to-codemode#readme",
   "bugs": {
     "url": "https://github.com/thmspi/mcp-to-codemode/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
