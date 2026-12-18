@@ -1,6 +1,15 @@
-import { getQuickJS, type QuickJSDeferredPromise, type QuickJSHandle } from 'quickjs-emscripten';
+import {
+  memoizePromiseFactory,
+  newQuickJSWASMModuleFromVariant,
+  type QuickJSDeferredPromise,
+  type QuickJSHandle,
+} from 'quickjs-emscripten-core';
 import ts from 'typescript';
 import type { Limits } from './config.ts';
+
+const getQuickJS = memoizePromiseFactory(() =>
+  newQuickJSWASMModuleFromVariant(import('@jitl/quickjs-wasmfile-release-sync')),
+);
 
 export type ToolBridge = (server: string, tool: string, args: unknown) => Promise<unknown>;
 export interface ScriptResult {

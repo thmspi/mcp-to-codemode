@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -25,9 +26,7 @@ jobs:
       - run: npm run build
       - run: npm run benchmark
       - run: npm run test:transport
-      - run: npm pack
-      - run: npm install --prefix "$RUNNER_TEMP/m2c-install" --ignore-scripts ./mcp-to-codemode-0.1.0.tgz
-      - run: '"$RUNNER_TEMP/m2c-install/node_modules/.bin/mcp-to-codemode" --version'
+      - run: npm run test:package
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}-node${{ matrix.node }}
@@ -58,8 +57,8 @@ jobs:
       - run: semgrep scan --config p/typescript --config p/security-audit --error --metrics=off src
       - name: Install Trivy
         run: |
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/trivy_checksums.txt" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 --output "$RUNNER_TEMP/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 --output "$RUNNER_TEMP/trivy_checksums.txt" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt
           expected=$(awk '$2 == "trivy_0.77.0_Linux-64bit.tar.gz" {print $1}' "$RUNNER_TEMP/trivy_checksums.txt")
           test -n "$expected"
           echo "$expected  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check

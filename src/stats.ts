@@ -104,6 +104,15 @@ export class Stats {
           'SELECT method,COUNT(*) count FROM gateway WHERE ts>=? AND (? IS NULL OR profile=?) GROUP BY method ORDER BY method',
         )
         .all(cutoff, filter, filter) as { method: string; count: number }[];
+      const executionCounts = db
+        .prepare(
+          `SELECT COUNT(*) executions, COALESCE(SUM(tool_calls), 0) calls, COALESCE(MAX(tool_calls), 0) largest
+           FROM (SELECT COUNT(upstream.gateway_id) tool_calls FROM gateway
+             LEFT JOIN upstream ON gateway.id=upstream.gateway_id
+             WHERE method='codemode' AND ts>=? AND (? IS NULL OR profile=?) GROUP BY gateway.id)`,
+        )
+        .get(cutoff, filter, filter) as { executions: number; calls: number; largest: number };
+      const methodCounts = Object.fromEntries(methods.map((row) => [row.method, row.count]));
       const calls = servers.reduce((total, row) => total + row.count, 0);
       const seconds = servers.reduce((total, row) => total + row.elapsed, 0);
       const bytes = servers.reduce((total, row) => total + row.bytes, 0);
@@ -111,6 +120,15 @@ export class Stats {
         gatewayTokens = Math.ceil(gateway.bytes / 4);
       return {
         gatewayCalls: gateway.count,
+        directToolCalls: methodCounts.call_tool ?? 0,
+        codeModeExecutions: executionCounts.executions,
+        codeModeToolCalls: executionCounts.calls,
+        averageCallsPerExecution: executionCounts.executions
+          ? executionCounts.calls / executionCounts.executions
+          : 0,
+        largestCodeModeExecution: executionCounts.largest,
+        averageTokensPerRoundTrip: calls ? bytes / 4 / calls : 0,
+        averageRoundTripSeconds: calls ? seconds / calls + latency : 0,
         upstreamCalls: calls,
         roundTripsSaved: calls - gateway.count,
         gatewayPayloadBytes: gateway.bytes,
@@ -123,7 +141,7 @@ export class Stats {
         estimatedSecondsSaved: seconds - gateway.elapsed + latency * (calls - gateway.count),
         modelLatencySeconds: latency,
         successRate: gateway.count ? gateway.successes / gateway.count : null,
-        methods: Object.fromEntries(methods.map((row) => [row.method, row.count])),
+        methods: methodCounts,
         servers: Object.fromEntries(servers.map(({ server, ...metrics }) => [server, metrics])),
       };
     });

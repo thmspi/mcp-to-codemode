@@ -6,28 +6,44 @@ import { parseArgs } from 'node:util';
 import type { Transport } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { ZodError } from 'zod';
+import { zshCompletion } from './completion.ts';
 import { loadConfig, stateDirectory } from './config.ts';
+import { configure } from './config-menu.ts';
 import { Gateway } from './gateway.ts';
 import { type Harness, type Scope, setup } from './setup.ts';
 import { Stats } from './stats.ts';
+import { paint } from './terminal.ts';
+import { version } from './version.ts';
 
-const help = `mcp-to-codemode 0.1.0
+const help = `mcp-to-codemode ${version}
 
 Usage:
   mcp-to-codemode serv [--config FILE] [--profile NAME]
+  mcp-to-codemode config [--config FILE]
   mcp-to-codemode setup codex|kiro [--scope user|project|all] [--project PATH] [--dry-run] [--undo]
   mcp-to-codemode stats [--json] [--days DAYS] [--model-latency SECONDS] [--profile NAME]
+  mcp-to-codemode completion zsh
 `;
 export function formatStats(report: ReturnType<Stats['report']>): string {
+  const number = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const row = (label: string, value: string) => `${label.padEnd(34)} ${value.padStart(8)}`;
+  const savings = (value: string) => paint(['bold', 'green'], value);
   return [
-    'MCP-to-CodeMode statistics',
+    paint('bold', 'MCP-to-CodeMode statistics'),
     '',
-    `Gateway calls                 ${report.gatewayCalls}`,
-    `Upstream tool calls           ${report.upstreamCalls}`,
-    `Estimated round trips saved   ${report.roundTripsSaved}`,
-    `Estimated tokens saved        ${report.estimatedTokensSaved}`,
-    `Estimated seconds saved       ${report.estimatedSecondsSaved.toFixed(2)}`,
-    `Success rate                  ${report.successRate === null ? 'No calls yet' : `${(report.successRate * 100).toFixed(1)}%`}`,
+    row('Direct tool calls', number(report.directToolCalls)),
+    row('CodeMode executions', number(report.codeModeExecutions)),
+    row('Tool calls executed via CodeMode', number(report.codeModeToolCalls)),
+    row('Average calls per execution', number(report.averageCallsPerExecution)),
+    row('Largest CodeMode execution', number(report.largestCodeModeExecution)),
+    '',
+    savings(row('Estimated round trips saved', number(report.roundTripsSaved))),
+    `${savings(row('Estimated tokens saved', number(report.estimatedTokensSaved)))}  ${paint('gray', `(~${number(report.averageTokensPerRoundTrip)} tokens per tool round trip)`)}`,
+    `${savings(row('Estimated time saved', `${report.estimatedSecondsSaved.toFixed(2)}s`))}  ${paint('gray', `(~${report.averageRoundTripSeconds.toFixed(2)}s per tool round trip)`)}`,
+    row(
+      'Success rate',
+      report.successRate === null ? 'No calls yet' : `${(report.successRate * 100).toFixed(1)}%`,
+    ),
     '',
     `Estimates assume serial direct calls and ${report.modelLatencySeconds}s model latency per call.`,
     ...Object.entries(report.servers).map(
@@ -65,7 +81,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     if (command === '--version') {
-      console.log('0.1.0');
+      console.log(version);
+      return 0;
+    }
+    if (command === 'completion') {
+      if (args.length !== 1 || args[0] !== 'zsh') throw new Error('Expected completion zsh');
+      console.log(zshCompletion);
+      return 0;
+    }
+    if (command === 'config') {
+      const { values } = parseArgs({ args, options: { config: { type: 'string' } } });
+      await configure(values.config ?? join(state, 'config.json'));
       return 0;
     }
     if (command === 'serv') {

@@ -11,12 +11,14 @@ const spy = vi.hoisted(() => ({
   disposeResult: vi.fn(),
   disposeString: vi.fn(),
 }));
-vi.mock('quickjs-emscripten', async (importOriginal) => {
-  const real = await importOriginal<typeof import('quickjs-emscripten')>();
+vi.mock('quickjs-emscripten-core', async (importOriginal) => {
+  const real = await importOriginal<typeof import('quickjs-emscripten-core')>();
   return {
     ...real,
-    getQuickJS: async () => {
-      const module = await real.getQuickJS();
+    newQuickJSWASMModuleFromVariant: async (
+      ...args: Parameters<typeof real.newQuickJSWASMModuleFromVariant>
+    ) => {
+      const module = await real.newQuickJSWASMModuleFromVariant(...args);
       return new Proxy(module, {
         get(target, key) {
           if (key !== 'newRuntime') return Reflect.get(target, key);

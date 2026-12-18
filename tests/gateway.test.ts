@@ -7,6 +7,7 @@ import { ConfigSchema, ServerSchema } from '../src/config.ts';
 import { runEngine } from '../src/engine.ts';
 import { Connection, Gateway, transportFor } from '../src/gateway.ts';
 import { invocation, payloadBytes, Stats } from '../src/stats.ts';
+import { version } from '../src/version.ts';
 import { temporary } from './helpers.ts';
 
 function fixture() {
@@ -381,7 +382,7 @@ it('publishes the stable MCP API contract', async () => {
   try {
     const tools = (await client.listTools()).tools;
     expect(tools).toMatchSnapshot();
-    expect(client.getServerVersion()).toEqual({ name: 'mcp-to-codemode', version: '0.1.0' });
+    expect(client.getServerVersion()).toEqual({ name: 'mcp-to-codemode', version });
     expect(client.getInstructions()).toContain(
       'Use codemode to chain TypeScript calls, or call_tool for exactly one upstream call.',
     );
