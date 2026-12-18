@@ -1,0 +1,348 @@
+import type { Tool } from '@modelcontextprotocol/client';
+import { expect, it, vi } from 'vitest';
+
+const mock = vi.hoisted(() => ({
+  clients: [] as MockClient[],
+  transports: [] as { kind: string; options: unknown }[],
+}));
+interface MockClient {
+  metadata: unknown;
+  options: { listChanged: { tools: { onChanged: () => void } } };
+  connect: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  listTools: ReturnType<typeof vi.fn>;
+  callTool: ReturnType<typeof vi.fn>;
+  onclose?: () => void;
+  onerror?: () => void;
+}
+vi.mock('@modelcontextprotocol/client', () => {
+  class Client implements MockClient {
+    connect = vi.fn(async () => {});
+    close = vi.fn(async () => {});
+    listTools = vi.fn(async () => ({ tools: [] }));
+    callTool = vi.fn(async () => ({ content: [] }));
+    onclose?: () => void;
+    onerror?: () => void;
+    constructor(
+      readonly metadata: unknown,
+      readonly options: MockClient['options'],
+    ) {
+      mock.clients.push(this);
+    }
+  }
+  class SSEClientTransport {
+    constructor(url: URL, options: unknown) {
+      mock.transports.push({ kind: 'sse', options: { url: String(url), options } });
+    }
+  }
+  class StreamableHTTPClientTransport {
+    constructor(url: URL, options: unknown) {
+      mock.transports.push({ kind: 'http', options: { url: String(url), options } });
+    }
+  }
+  return { Client, SSEClientTransport, StreamableHTTPClientTransport };
+});
+vi.mock('@modelcontextprotocol/client/stdio', () => ({
+  StdioClientTransport: class {
+    constructor(options: unknown) {
+      mock.transports.push({ kind: 'stdio', options });
+    }
+  },
+  getDefaultEnvironment: () => ({ PATH: '/bin' }),
+}));
+
+import { join } from 'node:path';
+import { ConfigSchema, ServerSchema } from '../src/config.ts';
+import { Connection, Gateway, transportFor } from '../src/gateway.ts';
+import { invocation, payloadBytes, Stats } from '../src/stats.ts';
+import { temporary } from './helpers.ts';
+
+const tool: Tool = {
+  name: 'echo',
+  description: 'Echo keys',
+  inputSchema: { type: 'object', properties: { x: { type: 'number' } }, required: ['x'] },
+};
+function last() {
+  const item = mock.clients.at(-1);
+  if (!item) throw new Error('Missing client');
+  return item;
+}
+function connected(transport = 'x') {
+  return new Connection(
+    ServerSchema.parse({ command: transport, startupTimeoutMs: 1234, toolTimeoutMs: 2345 }),
+    10000,
+    5000,
+    vi.fn(() => ({}) as never),
+  );
+}
+it('configures each real MCP transport with exact auth and subprocess settings', () => {
+  vi.stubEnv('API_TOKEN', 'secret');
+  try {
+    transportFor(
+      ServerSchema.parse({
+        command: 'node',
+        args: ['s.js'],
+        cwd: '/project',
+        env: { X: 'value' },
+        envVars: ['API_TOKEN'],
+      }),
+      12345,
+    );
+    expect(mock.transports.at(-1)).toEqual({
+      kind: 'stdio',
+      options: {
+        command: 'node',
+        args: ['s.js'],
+        cwd: '/project',
+        env: { PATH: '/bin', X: 'value', API_TOKEN: 'secret' },
+        maxBufferSize: 12345,
+      },
+    });
+    for (const transport of ['http', 'sse'] as const) {
+      transportFor(
+        ServerSchema.parse({
+          transport,
+          url: 'https://example.com/mcp',
+          headers: { X: 'y' },
+          bearerTokenEnvVar: 'API_TOKEN',
+        }),
+        12345,
+      );
+      expect(mock.transports.at(-1)).toEqual({
+        kind: transport,
+        options: {
+          url: 'https://example.com/mcp',
+          options: { requestInit: { headers: { authorization: 'Bearer secret', x: 'y' } } },
+        },
+      });
+    }
+    expect(() => transportFor(ServerSchema.parse({ enabled: false }), 1)).toThrow(
+      'Missing stdio command',
+    );
+    expect(() =>
+      transportFor(ServerSchema.parse({ enabled: false, transport: 'http' }), 1),
+    ).toThrow('Missing upstream URL');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it('coalesces refreshes, respects expiry, notifications and closure', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  const connection = connected();
+  try {
+    const first = connection.refresh();
+    const client = last();
+    client.listTools.mockResolvedValue({ tools: [tool] });
+    await Promise.all([first, connection.refresh()]);
+    expect(client.metadata).toEqual({ name: 'mcp-to-codemode', version: '0.1.0' });
+    expect(client.connect).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ timeout: 1234, signal: expect.any(AbortSignal) }),
+    );
+    expect(client.listTools).toHaveBeenCalledWith(undefined, {
+      timeout: 1234,
+      cacheMode: 'refresh',
+    });
+    expect(client.listTools).toHaveBeenCalledTimes(1);
+    expect(connection.catalog.get('echo')).toEqual(tool);
+    expect(connection.status).toBe('connected');
+    now.mockReturnValue(10999);
+    await connection.refresh();
+    expect(client.listTools).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(11000);
+    await connection.refresh();
+    expect(client.listTools).toHaveBeenCalledTimes(2);
+    client.listTools.mockResolvedValue({ tools: [{ ...tool, name: 'changed' }] });
+    client.options.listChanged.tools.onChanged();
+    await connection.refresh();
+    expect(client.listTools).toHaveBeenCalledTimes(3);
+    expect([...connection.catalog.keys()]).toEqual(['changed']);
+    client.onerror?.();
+    await connection.refresh();
+    expect(client.listTools).toHaveBeenCalledTimes(4);
+    client.onclose?.();
+    expect(connection.status).toBe('unavailable');
+    expect(connection.catalog.size).toBe(0);
+    expect(connection.client).toBeUndefined();
+    const refreshing = connection.refresh();
+    const second = last();
+    second.listTools.mockResolvedValue({ tools: [tool] });
+    await refreshing;
+    await connection.close();
+    expect(second.close).toHaveBeenCalledTimes(1);
+    expect(connection.client).toBeUndefined();
+  } finally {
+    now.mockRestore();
+    await connection.close();
+  }
+});
+it('records exact upstream metrics, errors and schema boundaries', async () => {
+  const connection = connected();
+  const refreshing = connection.refresh();
+  const client = last();
+  client.listTools.mockResolvedValue({
+    tools: [
+      {
+        ...tool,
+        inputSchema: { ...tool.inputSchema, $schema: 'http://json-schema.org/draft-07/schema#' },
+      },
+    ],
+  });
+  await refreshing;
+  const event = invocation('test', {});
+  const now = vi.spyOn(performance, 'now').mockReturnValueOnce(100).mockReturnValueOnce(400);
+  try {
+    const native = { content: [{ type: 'text', text: 'ok' }], structuredContent: { x: 1 } };
+    client.callTool.mockResolvedValueOnce({ ...native, _meta: { hidden: 'secret' } });
+    const expected = { ...native, isError: false };
+    const size = payloadBytes(expected);
+    const signal = new AbortController().signal;
+    expect(await connection.call('echo', { x: 1 }, event, 'x', size, signal)).toEqual(expected);
+    expect(client.callTool).toHaveBeenCalledWith(
+      { name: 'echo', arguments: { x: 1 } },
+      { timeout: 2345, signal },
+    );
+    expect(event.upstream[0]).toEqual({
+      server: 'x',
+      elapsedMs: 300,
+      requestBytes: payloadBytes({ name: 'echo', arguments: { x: 1 } }),
+      responseBytes: size,
+      success: true,
+    });
+    client.callTool.mockResolvedValueOnce({ ...native, isError: true });
+    expect((await connection.call('echo', { x: 1 }, event, 'x', 1000)).isError).toBe(true);
+    expect(event.upstream.at(-1)?.success).toBe(false);
+    client.callTool.mockResolvedValueOnce(native);
+    expect((await connection.call('echo', { x: 1 }, event, 'x', size - 1)).content).toEqual([
+      { type: 'text', text: 'Upstream result exceeds configured size limit' },
+    ]);
+    expect(event.upstream.at(-1)).toMatchObject({ success: false, responseBytes: size });
+    client.callTool.mockRejectedValueOnce('unknown');
+    expect((await connection.call('echo', { x: 1 }, event, 'x', 1000)).content).toEqual([
+      { type: 'text', text: 'Upstream call failed (Error); outcome may be unknown' },
+    ]);
+    expect(event.upstream.at(-1)?.success).toBe(false);
+    expect((await connection.call('echo', { x: 'bad' }, event, 'x', 1000)).content).toEqual([
+      { type: 'text', text: 'Arguments do not match tool input schema' },
+    ]);
+  } finally {
+    now.mockRestore();
+    await connection.close();
+  }
+});
+it('backs off after failed discovery, handles cleanup errors and retries on explicit refresh', async () => {
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
+    now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  const connection = connected();
+  try {
+    const loading = connection.refresh();
+    const client = last();
+    client.listTools.mockRejectedValueOnce(new Error('failure'));
+    client.close.mockRejectedValueOnce(new Error('close'));
+    await loading;
+    expect(connection.status).toBe('unavailable');
+    expect(stderr.mock.calls.map((call) => call[0])).toEqual([
+      'Upstream discovery failed (Error)\n',
+      'Upstream cleanup failed\n',
+    ]);
+    now.mockReturnValue(5999);
+    await connection.refresh();
+    expect(last()).toBe(client);
+    now.mockReturnValue(6000);
+    const retry = connection.refresh();
+    const second = last();
+    expect(second).not.toBe(client);
+    second.listTools.mockResolvedValue({ tools: [tool] });
+    await retry;
+    expect(connection.status).toBe('connected');
+  } finally {
+    await connection.close();
+    stderr.mockRestore();
+    now.mockRestore();
+  }
+});
+it('serializes calls per server and permits explicit parallelism', async () => {
+  for (const parallel of [false, true]) {
+    const connection = new Connection(
+      ServerSchema.parse({ command: 'x', parallel }),
+      10000,
+      1000,
+      () => ({}) as never,
+    );
+    const loading = connection.refresh();
+    const client = last();
+    client.listTools.mockResolvedValue({ tools: [tool] });
+    await loading;
+    let release!: () => void;
+    client.callTool.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ content: [] });
+        }),
+    );
+    const event = invocation('test', {}),
+      first = connection.call('echo', { x: 1 }, event, 'x', 1000);
+    await vi.waitFor(() => expect(client.callTool).toHaveBeenCalledTimes(1));
+    const second = connection.call('echo', { x: 2 }, event, 'x', 1000);
+    await Promise.resolve();
+    await Promise.resolve();
+    if (parallel) {
+      await vi.waitFor(() => expect(client.callTool).toHaveBeenCalledTimes(2));
+    } else expect(client.callTool).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second]);
+    expect(client.callTool).toHaveBeenCalledTimes(2);
+    await connection.close();
+  }
+});
+it('ranks and limits discovery results deterministically', async () => {
+  const stats = new Stats(join(temporary(), 'stats.sqlite'));
+  const gateway = new Gateway(
+    ConfigSchema.parse({
+      servers: { a: { command: 'a' }, b: { command: 'b' } },
+      limits: { maxResultBytes: 200000 },
+    }),
+    stats,
+    undefined,
+    () => ({}) as never,
+  );
+  const started = gateway.refresh();
+  const [a, b] = mock.clients.slice(-2);
+  a.listTools.mockResolvedValue({
+    tools: [
+      { name: 'zzz', description: 'needle', inputSchema: { type: 'object' } },
+      { name: 'needle', description: 'needle', inputSchema: { type: 'object' } },
+      { name: 'no-description', inputSchema: { type: 'object' } },
+    ],
+  });
+  b.listTools.mockResolvedValue({
+    tools: [{ name: 'needle', description: 'the needle', inputSchema: { type: 'object' } }],
+  });
+  await started;
+  expect(await gateway.searchTools('NEEDLE', undefined, 2)).toEqual({
+    tools: [
+      { server: 'a', name: 'needle', description: 'needle' },
+      { server: 'b', name: 'needle', description: 'the needle' },
+    ],
+    total: 3,
+  });
+  expect(await gateway.searchTools('', 'a', 100)).toEqual({
+    tools: [
+      { server: 'a', name: 'needle', description: 'needle' },
+      { server: 'a', name: 'no-description', description: '' },
+      { server: 'a', name: 'zzz', description: 'needle' },
+    ],
+    total: 3,
+  });
+  expect(await gateway.searchTools(' no-description ', undefined, 20)).toEqual({
+    tools: [{ server: 'a', name: 'no-description', description: '' }],
+    total: 1,
+  });
+  expect(await gateway.getToolSchema([{ server: 'a', name: 'needle' }], 'json')).toEqual({
+    missing: [],
+    tools: [
+      { server: 'a', name: 'needle', description: 'needle', inputSchema: { type: 'object' } },
+    ],
+  });
+  await gateway.close();
+});
