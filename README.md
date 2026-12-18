@@ -1,6 +1,6 @@
 # MCP-to-CodeMode
 
-![MCP-to-CodeMode banner](https://raw.githubusercontent.com/thmspi/mcp-to-codemode/main/assets/Banner.png)
+![MCP-to-CodeMode banner](https://raw.githubusercontent.com/thmspi/mcp-to-codemode/main/assets/BannerReadme.png)
 
 [![npm version](https://img.shields.io/npm/v/@thmspi/mcp-to-codemode)](https://www.npmjs.com/package/@thmspi/mcp-to-codemode) [![Quality gates](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml/badge.svg)](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/thmspi/mcp-to-codemode/blob/main/LICENSE)
 

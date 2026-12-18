@@ -10,6 +10,10 @@
 - Include profile paths in migration reports, including when the configuration is already up to date.
 - Suppress the Node.js SQLite experimental warning while preserving other warnings.
 
+### Changed
+
+- Update the README banner.
+
 ## [0.1.0] — 2026-12-18
 
 ### Added
