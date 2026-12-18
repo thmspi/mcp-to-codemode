@@ -452,6 +452,24 @@ function acquire(path: string): () => void {
   chmodSync(path, 0o600);
   return () => unlinkSync(path);
 }
+export function defaultConfigPath(state: string, project = process.cwd()): string {
+  const profiles = join(state, 'profiles');
+  // Match a project profile from its root or any working directory below it.
+  for (let directory = resolve(project); ; directory = dirname(directory)) {
+    const key = digest(directory);
+    for (const harness of ['codex', 'kiro']) {
+      const profile = join(profiles, `${harness}-${key}.json`);
+      if (existsSync(profile)) return profile;
+    }
+    if (dirname(directory) === directory) break;
+  }
+  for (const harness of ['codex', 'kiro']) {
+    const profile = join(profiles, `${harness}-user.json`);
+    if (existsSync(profile)) return profile;
+  }
+  return join(state, 'config.json');
+}
+
 export interface SetupOptions {
   harness: Harness;
   state: string;
@@ -482,13 +500,15 @@ export function setup(options: SetupOptions) {
   const operate = () => {
     if (options.undo) return undo(directory, dryRun, profiles);
     const changes: Change[] = [],
-      migrated: string[] = [];
+      migrated: string[] = [],
+      selectedProfiles: string[] = [];
     const userEntries = document(harness, readOptional(userPath)).entries;
     let inheritedProfiles = existsSync(userProfile) ? readConfig(userProfile).servers : {};
     if (scope === 'user' || scope === 'all') {
       const plan = planScope(harness, userPath, userProfile, `${harness}-user`);
       changes.push(...plan.changes);
       migrated.push(...plan.migrated);
+      selectedProfiles.push(userProfile);
       inheritedProfiles = plan.config.servers;
     }
     if (
@@ -515,6 +535,7 @@ export function setup(options: SetupOptions) {
       );
       changes.push(...plan.changes);
       migrated.push(...plan.migrated);
+      selectedProfiles.push(projectProfile);
     }
     if (changes.length && !dryRun) {
       privateDirectory(profiles);
@@ -524,6 +545,7 @@ export function setup(options: SetupOptions) {
       action: dryRun ? 'preview' : changes.length ? 'migrated' : 'already configured',
       servers: [...new Set(migrated)].sort(),
       files: changes.map((item) => item.path),
+      profiles: selectedProfiles,
     };
   };
   if (dryRun) return operate();

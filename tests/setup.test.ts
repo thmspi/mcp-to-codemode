@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { loadConfig } from '../src/config.ts';
 import {
   type Change,
+  defaultConfigPath,
   GATEWAY,
   harnessPaths,
   normalize,
@@ -449,6 +450,7 @@ it('stores exact profile identities, lock recovery, migration modes and journal 
     action: 'migrated',
     servers: ['global', 'local'],
     files: [userProfile, user, localProfile, local],
+    profiles: [userProfile, localProfile],
   });
   expect(statSync(user).mode & 0o777).toBe(0o640);
   const files = readdirSync(journalDir);
@@ -531,4 +533,43 @@ it('redacts malformed harness configuration parse errors', () => {
   const [path] = harnessPaths('kiro', options.project, options.home, options.env);
   write(path, '{"env":"secret"');
   expect(() => setup({ ...options, dryRun: true })).toThrow('Invalid harness configuration');
+});
+
+it('opens migrated project and user profiles before an unrelated manual configuration', () => {
+  const loc = locations();
+  const manual = join(loc.state, 'config.json');
+  write(manual, '{}');
+  expect(defaultConfigPath(loc.state, loc.project)).toBe(manual);
+  const codex = { harness: 'codex' as const, ...loc };
+  const kiro = { harness: 'kiro' as const, ...loc };
+  const [codexUser, codexProject] = harnessPaths('codex', loc.project, loc.home, loc.env);
+  const [kiroUser, kiroProject] = harnessPaths('kiro', loc.project, loc.home, loc.env);
+  write(kiroUser, '{"mcpServers":{"kiro":{"command":"node"}}}');
+  const kiroReport = setup(kiro);
+  const kiroProfile = join(loc.state, 'profiles', 'kiro-user.json');
+  expect(kiroReport).toMatchObject({ profiles: [kiroProfile] });
+  expect(defaultConfigPath(loc.state, loc.project)).toBe(kiroProfile);
+  write(
+    codexUser,
+    '[mcp_servers.strands]\ncommand="node"\n[mcp_servers.terraform]\ncommand="docker"\n',
+  );
+  const userProfile = join(loc.state, 'profiles', 'codex-user.json');
+  expect(setup(codex)).toMatchObject({
+    profiles: [userProfile],
+    servers: ['strands', 'terraform'],
+  });
+  expect(defaultConfigPath(loc.state, loc.project)).toBe(userProfile);
+  expect(setup(codex)).toMatchObject({ action: 'already configured', profiles: [userProfile] });
+  write(kiroProject, '{"mcpServers":{"project":{"command":"node"}}}');
+  const kiroLocal = setup(kiro).profiles?.[1];
+  expect(kiroLocal).toBeDefined();
+  expect(defaultConfigPath(loc.state, join(loc.project, 'nested'))).toBe(kiroLocal);
+  write(codexProject, '[mcp_servers.project]\ncommand="node"\n');
+  const codexLocal = setup(codex).profiles?.[1];
+  expect(codexLocal).toBeDefined();
+  expect(defaultConfigPath(loc.state, loc.project)).toBe(codexLocal);
+  expect(defaultConfigPath(loc.state, join(loc.project, 'nested', 'deep'))).toBe(codexLocal);
+  expect(defaultConfigPath(loc.state, join(loc.home, 'unrelated'))).toBe(userProfile);
+  expect(loadConfig(userProfile).servers.strands.enabled).toBe(true);
+  expect(loadConfig(userProfile).servers.terraform.enabled).toBe(true);
 });

@@ -1,6 +1,6 @@
 # MCP-to-CodeMode
 
-![MCP-to-CodeMode banner](https://raw.githubusercontent.com/thmspi/mcp-to-codemode/main/assets/Banner.png)
+![MCP-to-CodeMode banner](https://raw.githubusercontent.com/thmspi/mcp-to-codemode/main/assets/BannerReadme.png)
 
 [![npm version](https://img.shields.io/npm/v/@thmspi/mcp-to-codemode)](https://www.npmjs.com/package/@thmspi/mcp-to-codemode) [![Quality gates](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml/badge.svg)](https://github.com/thmspi/mcp-to-codemode/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/thmspi/mcp-to-codemode/blob/main/LICENSE)
 
@@ -26,7 +26,7 @@ mcp-to-codemode setup kiro --dry-run
 mcp-to-codemode setup kiro
 ```
 
-Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports enabled servers, registers one gateway, preserves configured tool allow/deny lists, and disables the migrated direct entries. Restart or reload the harness after migration.
+Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports enabled servers, registers one gateway, preserves configured tool allow/deny lists, and disables the migrated direct entries. The setup report includes the migrated profile paths. Restart or reload the harness after migration.
 
 - Codex uses `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) and `<project>/.codex/config.toml`.
 - Kiro uses `~/.kiro/settings/mcp.json` and `<project>/.kiro/settings/mcp.json`.
@@ -43,10 +43,15 @@ Run `mcp-to-codemode config` to manage the gateway's servers interactively, or
 use `--config FILE` to choose another gateway configuration. Use the arrow keys
 to select a server, Space to enable or disable it, `a` to add via guided prompts,
 `d` to remove with confirmation, `e` to open a private editable copy of the JSON
-configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. The menu displays
+configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. In vi, press Esc,
+then type `:q` to exit, `:wq` to save and exit, or `:q!` to discard changes,
+and press Enter. The menu displays
 its absolute configuration path. Valid changes are saved atomically. Removing
 an inherited server creates a local disabled override in the child profile.
-For migrated servers, use the profile's `--config` path from the harness setup.
+The menu opens the nearest migrated project profile, then the migrated user profile,
+falling back to `config.json` if neither exists. If both Codex and Kiro have
+a profile at the same scope, Codex takes precedence. Use `--config FILE` to
+open any other profile, including the manual configuration.
 
 Create a private JSON file and run `mcp-to-codemode serv --config /absolute/path/config.json` under any stdio MCP client.
 
@@ -173,6 +178,8 @@ trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --include-dev
 ```
 
 ## Releases
+
+See the [changelog](https://github.com/thmspi/mcp-to-codemode/blob/main/CHANGELOG.md) for user-facing changes in each version.
 
 The release workflow runs the quality gates and publishes the verified tarball
 when a `v<VERSION>` tag matches `package.json`. Configure npm trusted publishing
