@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   atomicWrite,
@@ -83,7 +83,7 @@ describe('configuration', () => {
   it('stores private files and overlays project configuration', () => {
     const path = temporary();
     privateDirectory(path);
-    expect(statSync(path).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o700);
     const user = join(path, 'user.json'),
       project = join(path, 'project.json');
     atomicWrite(user, JSON.stringify({ servers: { a: { command: 'x' }, b: { command: 'y' } } }));
@@ -94,13 +94,17 @@ describe('configuration', () => {
         servers: { a: { enabled: false }, c: { command: 'z' } },
       }),
     );
-    expect(statSync(user).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(user).mode & 0o777).toBe(0o600);
     expect(Object.keys(loadConfig(project).servers)).toEqual(['a', 'b', 'c']);
     expect(loadConfig(project).servers.a.enabled).toBe(false);
     atomicWrite(user, JSON.stringify({ parent: 'project.json' }));
     expect(() => loadConfig(project)).toThrow('inheritance cycle');
     const link = join(path, 'link');
-    symlinkSync(user, link);
+    symlinkSync(
+      process.platform === 'win32' ? path : user,
+      link,
+      process.platform === 'win32' ? 'junction' : 'file',
+    );
     expect(() => atomicWrite(link, 'bad')).toThrow('symbolic link');
     expect(readOptional(join(path, 'missing'))).toBeUndefined();
     const nested = join(path, 'nested', 'file');
@@ -112,14 +116,14 @@ describe('configuration', () => {
   });
   it('selects state location', () => {
     expect(stateDirectory({ MCP_TO_CODEMODE_HOME: '/private/test' }, '/home', 'linux')).toBe(
-      '/private/test',
+      resolve('/private/test'),
     );
     expect(stateDirectory({ XDG_CONFIG_HOME: '/xdg' }, '/home', 'linux')).toBe(
-      '/xdg/mcp-to-codemode',
+      resolve('/xdg/mcp-to-codemode'),
     );
-    expect(stateDirectory({}, '/home', 'linux')).toBe('/home/.config/mcp-to-codemode');
+    expect(stateDirectory({}, '/home', 'linux')).toBe(resolve('/home/.config/mcp-to-codemode'));
     expect(stateDirectory({}, '/home', 'darwin')).toBe(
-      '/home/Library/Application Support/mcp-to-codemode',
+      resolve('/home/Library/Application Support/mcp-to-codemode'),
     );
   });
 });
@@ -167,4 +171,79 @@ it('does not disclose invalid configuration bytes', () => {
   const path = join(temporary(), 'bad.json');
   writeFileSync(path, '{"env":"private"');
   expect(() => loadConfig(path)).toThrow('Invalid gateway configuration JSON');
+});
+
+it('matches imported wildcard tool policies without allowing excluded or partial matches', () => {
+  const config = ServerSchema.parse({
+    command: 'node',
+    globToolFilters: true,
+    enabledTools: ['read_*', 'a*bc*d', '*_get', 'x*x', 'exact', 'literal.*'],
+    disabledTools: ['read_admin*'],
+  });
+  for (const name of [
+    'read_file',
+    'read_',
+    'abcd',
+    'abccd',
+    'a bc d',
+    'resource_get',
+    'xx',
+    'exact',
+    'literal.foo',
+  ])
+    expect(permits(config, name)).toBe(true);
+  for (const name of [
+    'read_admin',
+    'read_administer',
+    'read',
+    'pre_read_file',
+    'abc',
+    'a_bd',
+    'resource_get_extra',
+    'x',
+    'exactly',
+    'literalfoo',
+  ])
+    expect(permits(config, name)).toBe(false);
+  expect(
+    permits(ServerSchema.parse({ command: 'node', enabledTools: ['read_*'] }), 'read_file'),
+  ).toBe(false);
+  expect(
+    permits(
+      ServerSchema.parse({ command: 'node', globToolFilters: true, enabledTools: ['*'] }),
+      'anything',
+    ),
+  ).toBe(true);
+  expect(
+    permits(
+      ServerSchema.parse({ command: 'node', globToolFilters: true, disabledTools: ['*'] }),
+      'anything',
+    ),
+  ).toBe(false);
+});
+
+it('validates URL templates and preserves literal connection strings unless expansion is enabled', () => {
+  expect(
+    ServerSchema.parse({
+      transport: 'http',
+      url: `https://\${UPSTREAM_HOST}/mcp`,
+      expandConnection: true,
+    }).url,
+  ).toBe(`https://\${UPSTREAM_HOST}/mcp`);
+  expect(ServerSchema.safeParse({ transport: 'http', url: 'http://example.test' }).success).toBe(
+    true,
+  );
+  expect(
+    ServerSchema.safeParse({
+      transport: 'http',
+      url: `https://\${BAD_HOST}@example.test`,
+      expandConnection: true,
+    }).success,
+  ).toBe(false);
+  expect(ServerSchema.safeParse({ transport: 'http', expandConnection: true }).success).toBe(false);
+  expect(
+    environment(ServerSchema.parse({ command: 'node', envVars: ['MISSING', 'EXISTING'] }), {
+      EXISTING: 'ok',
+    }),
+  ).toEqual({ EXISTING: 'ok' });
 });

@@ -59,7 +59,7 @@ export class Stats {
     privateDirectory(dirname(this.path));
     const db = new DatabaseSync(this.path);
     try {
-      chmodSync(this.path, 0o600);
+      if (process.platform !== 'win32') chmodSync(this.path, 0o600);
       db.exec(`PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;
         CREATE TABLE IF NOT EXISTS gateway(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, profile TEXT NOT NULL, method TEXT NOT NULL, elapsed REAL NOT NULL, bytes INTEGER NOT NULL, success INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS upstream(gateway_id INTEGER NOT NULL REFERENCES gateway(id), server TEXT NOT NULL, elapsed REAL NOT NULL, bytes INTEGER NOT NULL, success INTEGER NOT NULL);`);

@@ -583,3 +583,77 @@ it('accepts equal resource limits and rejects any further cumulative results', a
   );
   expect(await measured.measured('test', {}, async () => output)).toEqual(output);
 });
+
+it('enforces migrated wildcard allow/deny lists in discovery, direct calls and CodeMode', async () => {
+  const upstream = new McpServer({ name: 'filtered', version: '1' });
+  const action = vi.fn(() => ({ content: [{ type: 'text' as const, text: 'ok' }] }));
+  for (const name of ['read_public', 'read_admin', 'write_item'])
+    upstream.registerTool(name, { description: name, inputSchema: z.object({}) }, action);
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await upstream.connect(st);
+  const gateway = new Gateway(
+    ConfigSchema.parse({
+      servers: {
+        filtered: {
+          command: 'node',
+          globToolFilters: true,
+          enabledTools: ['read_*'],
+          disabledTools: ['read_admin*'],
+        },
+      },
+    }),
+    new Stats(join(temporary(), 'stats.sqlite')),
+    runEngine,
+    () => ct,
+  );
+  const api = gateway.server(),
+    [agent, server] = InMemoryTransport.createLinkedPair();
+  await api.connect(server);
+  const client = new Client({ name: 'agent', version: '1' });
+  await client.connect(agent);
+  try {
+    const search = await client.callTool({
+      name: 'search_tools',
+      arguments: { query: 'read', includeSchema: true },
+    });
+    expect(search.structuredContent?.total).toBe(1);
+    expect(search.content).toEqual([
+      { type: 'text', text: JSON.stringify(search.structuredContent) },
+    ]);
+    expect(search.structuredContent?.typescript).toContain('read_public');
+    expect(search.structuredContent?.typescript).not.toContain('read_admin');
+    await expect(
+      gateway.getToolSchema([{ server: 'missing', name: 'read_public' }]),
+    ).rejects.toThrow('Unknown or disabled server');
+    const missing = await gateway.getToolSchema([{ server: 'filtered', name: 'read_admin' }]);
+    expect(missing.missing).toEqual([{ server: 'filtered', name: 'read_admin' }]);
+    expect(missing).not.toHaveProperty('tools');
+    expect(await gateway.dispatch('filtered', 'write_item', {}, invocation('test', {}))).toEqual({
+      content: [{ type: 'text', text: 'Tool is disabled by gateway configuration' }],
+      isError: true,
+    });
+    const result = await client.callTool({
+      name: 'codemode',
+      arguments: { code: 'return await codemode.filtered.read_admin({});' },
+    });
+    expect(result.structuredContent?.result).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: 'Tool is disabled by gateway configuration' }],
+    });
+    expect(action).not.toHaveBeenCalled();
+    expect(
+      (
+        await client.callTool({
+          name: 'call_tool',
+          arguments: { server: 'filtered', tool: 'read_public', arguments: {} },
+        })
+      ).content,
+    ).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(action).toHaveBeenCalledTimes(1);
+  } finally {
+    await client.close();
+    await api.close();
+    await gateway.close();
+    await upstream.close();
+  }
+});

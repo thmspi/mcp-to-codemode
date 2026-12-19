@@ -43,16 +43,27 @@ it('syncs and closes private files before replacement and removes partial writes
     path = join(directory, 'config.json');
   mock.writes.length = 0;
   privateDirectory(directory);
-  expect(mock.writes).toEqual(['chmod']);
+  expect(mock.writes).toEqual(process.platform === 'win32' ? [] : ['chmod']);
   mock.writes.length = 0;
   atomicWrite(path, 'first');
-  expect(mock.writes).toEqual(['fchmod:384', 'sync', 'close', 'rename']);
+  expect(mock.writes).toEqual([
+    ...(process.platform === 'win32' ? [] : ['fchmod:384']),
+    'sync',
+    'close',
+    'rename',
+  ]);
   expect(readFileSync(path, 'utf8')).toBe('first');
   mock.writes.length = 0;
   mock.failRename = true;
   try {
     expect(() => atomicWrite(path, 'second')).toThrow('simulated replacement failure');
-    expect(mock.writes).toEqual(['fchmod:384', 'sync', 'close', 'rename', 'unlink']);
+    expect(mock.writes).toEqual([
+      ...(process.platform === 'win32' ? [] : ['fchmod:384']),
+      'sync',
+      'close',
+      'rename',
+      'unlink',
+    ]);
     expect(readFileSync(path, 'utf8')).toBe('first');
     expect(readdirSync(directory)).toEqual(['config.json']);
   } finally {
@@ -74,4 +85,21 @@ it('reports actionable transport validation errors', () => {
     code: 'custom',
     message: 'HTTP/SSE requires an HTTP(S) URL without embedded credentials or command settings',
   });
+});
+
+it('skips POSIX permission operations when running on Windows', () => {
+  const directory = temporary(),
+    path = join(directory, 'config.json');
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mock.writes.length = 0;
+    privateDirectory(directory);
+    expect(mock.writes).toEqual([]);
+    atomicWrite(path, '{}');
+    expect(mock.writes).toEqual(['sync', 'close', 'rename']);
+    expect(readFileSync(path, 'utf8')).toBe('{}');
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
 });

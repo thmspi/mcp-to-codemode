@@ -52,7 +52,7 @@ it('guides adding all transports, toggles, navigates, confirms removal and shows
     enabled: false,
   });
   expect(config.servers.remote).toBeUndefined();
-  expect(statSync(path).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(io.write.mock.calls[0]).toEqual(['\x1b[?1049h']);
   expect(io.write.mock.calls.at(-1)).toEqual(['\x1b[?1049l']);
   expect(io.write.mock.calls.filter(([text]) => text === '\x1b[2J\x1b[H')).toHaveLength(
@@ -66,7 +66,9 @@ it('guides adding all transports, toggles, navigates, confirms removal and shows
     '\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n',
   );
   expect(io.write.mock.calls.flat()).toContain(
-    'vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n',
+    process.platform === 'win32'
+      ? 'Notepad: save the file, then close the editor.\n'
+      : 'vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n',
   );
   expect(io.write.mock.calls.flat()).toContain('  [✓] local\n');
   expect(io.write.mock.calls.flat()).toContain('❯ [✓] remote\n');
@@ -229,8 +231,8 @@ it('edits an absent file and cleans up private drafts, even if the editor delete
     .fn<(draft: string) => void>()
     .mockImplementationOnce((draft) => {
       expect(JSON.parse(readFileSync(draft, 'utf8'))).toEqual({ version: 1, servers: {} });
-      expect(statSync(dirname(draft)).mode & 0o777).toBe(0o700);
-      expect(statSync(draft).mode & 0o777).toBe(0o600);
+      if (process.platform !== 'win32') expect(statSync(dirname(draft)).mode & 0o777).toBe(0o700);
+      if (process.platform !== 'win32') expect(statSync(draft).mode & 0o777).toBe(0o600);
       unlinkSync(draft);
     })
     .mockImplementationOnce((draft) => {

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] — 2026-12-19
+
+### Added
+
+- Automatic MCP migration for Claude Code, Grok CLI, GitHub Copilot CLI and VS Code Copilot, legacy VS Code, Hermes Agent, OpenClaw, Cursor and Gemini CLI, with dry runs, profile inheritance and transactional undo.
+- Native Windows support for Node.js 22.13+, including application state, Notepad, npm shims and CI smoke tests on Node.js 22 and 24.
+- README compatibility matrix, migration examples and Mermaid architecture diagram.
+
 ## [0.1.1] — 2026-12-19
 
 ### Fixed
@@ -25,5 +33,6 @@
 - Top-level zsh command and flag completion.
 - Public npm package, MIT license, production-only tarball and GitHub Actions trusted publishing.
 
+[0.2.0]: https://github.com/thmspi/mcp-to-codemode/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/thmspi/mcp-to-codemode/compare/940832529897ac172c48da681af17d6f44e9cc9c...v0.1.1
 [0.1.0]: https://www.npmjs.com/package/@thmspi/mcp-to-codemode/v/0.1.0

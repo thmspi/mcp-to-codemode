@@ -37,7 +37,7 @@ it('measures observed payloads and direct serial baseline without storing conten
   expect(stats.report(1, 1, 'other').gatewayCalls).toBe(0);
   expect(readFileSync(path).includes('private input')).toBe(false);
   expect(readFileSync(path).includes('private output')).toBe(false);
-  expect(statSync(path).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
   stats.record(invocation('search_tools', {}), { large: 'x'.repeat(100) }, false);
   expect(stats.report().successRate).toBe(0.5);
   expect(() => stats.report(0)).toThrow();

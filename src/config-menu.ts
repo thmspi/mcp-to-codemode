@@ -51,7 +51,10 @@ function terminal(): MenuIO {
       }
     },
     edit(path) {
-      const editor = process.env.VISUAL || process.env.EDITOR || 'vi';
+      const editor =
+        process.env.VISUAL ||
+        process.env.EDITOR ||
+        (process.platform === 'win32' ? 'notepad.exe' : 'vi');
       const [command, ...args] = (editor.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(
         (part) => part.replace(/^["']|["']$/g, ''),
       );
@@ -69,7 +72,7 @@ function terminal(): MenuIO {
 }
 
 function parseConfig(contents: string): RawConfig {
-  const raw = JSON.parse(contents);
+  const raw = JSON.parse(contents.replace(/^\uFEFF/, ''));
   ConfigSchema.parse(raw);
   return raw;
 }
@@ -138,7 +141,11 @@ export async function configure(file: string, io: MenuIO = terminal()): Promise<
         );
       }
       io.write('\n↑/↓ navigate  Space toggle  A add  D remove  E editor  Q quit\n');
-      io.write('vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n');
+      io.write(
+        process.platform === 'win32'
+          ? 'Notepad: save the file, then close the editor.\n'
+          : 'vi: Esc, then :q (exit), :wq (save), or :q! (discard), then Enter.\n',
+      );
       const key = await io.key();
       if (key.name === 'q' || (key.ctrl && key.name === 'c')) break;
       if (key.name === 'up') selected = Math.max(0, selected - 1);

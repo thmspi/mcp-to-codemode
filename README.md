@@ -8,7 +8,7 @@ An installable, local MCP gateway that makes tools available as a searchable Typ
 
 ## Install
 
-Requires Node.js 22.13+ on macOS or Linux.
+Requires Node.js 22.13+ on Windows, macOS or Linux. On Windows, run the commands in PowerShell or Command Prompt with Node.js and npm on your PATH. When using WSL, install the package inside WSL for Linux agents. Run native Windows Node.js to migrate Windows agent configurations.
 
 ```sh
 npm install -g @thmspi/mcp-to-codemode
@@ -17,25 +17,56 @@ mcp-to-codemode --help
 
 Run `npx @thmspi/mcp-to-codemode --help` to try the CLI without a global installation.
 
-## Migrate Codex or Kiro
+## Agent compatibility
+
+| Agent                              | Automatic setup | Command          |
+| ---------------------------------- | :-------------: | ---------------- |
+| Claude Code                        |       ✅        | `setup claude`   |
+| Codex                              |       ✅        | `setup codex`    |
+| Kiro                               |       ✅        | `setup kiro`     |
+| Grok CLI                           |       ✅        | `setup grok`     |
+| GitHub Copilot CLI                 |       ✅        | `setup copilot`  |
+| VS Code Copilot                    |       ✅        | `setup copilot`  |
+| VS Code (legacy MCP configuration) |       ✅        | `setup vscode`   |
+| Hermes Agent                       |       ✅        | `setup hermes`   |
+| OpenClaw                           |       ✅        | `setup openclaw` |
+| Cursor                             |       ✅        | `setup cursor`   |
+| Gemini CLI                         |       ✅        | `setup gemini`   |
+
+## Migrate an agent
 
 ```sh
-mcp-to-codemode setup codex --dry-run
-mcp-to-codemode setup codex
-mcp-to-codemode setup kiro --dry-run
-mcp-to-codemode setup kiro
+mcp-to-codemode setup claude --dry-run
+mcp-to-codemode setup claude
+mcp-to-codemode setup copilot --scope all --project "my workspace"
+mcp-to-codemode setup copilot --scope all --project "my workspace" --undo
 ```
 
-Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports enabled servers, registers one gateway, preserves configured tool allow/deny lists, and disables the migrated direct entries. The setup report includes the migrated profile paths. Restart or reload the harness after migration.
+Setup reads the user's MCP configuration and, when present, the selected project's MCP configuration. It imports compatible servers, registers one gateway per scope, preserves supported tool filters, credential references, timeouts and working directories, and disables or removes the migrated direct entries. The setup report includes the migrated profile paths. Restart or reload the agent after migration.
 
-- Codex uses `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) and `<project>/.codex/config.toml`.
-- Kiro uses `~/.kiro/settings/mcp.json` and `<project>/.kiro/settings/mcp.json`.
-- `--scope user|project|all` selects the scope (default `all`). `--project PATH` selects the project directory (default current directory).
-- `--undo` restores the latest migration for the same harness, scope and project. Setup records exact private backups, detects external edits and refuses an undo that would invalidate a dependent project profile.
+| Agent            | User configuration                                                         | Project configuration                                         |
+| ---------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Claude           | `~/.claude.json`                                                           | `.mcp.json` and the project's local entry in `~/.claude.json` |
+| Codex            | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`)                 | `.codex/config.toml`                                          |
+| Kiro             | `~/.kiro/settings/mcp.json`                                                | `.kiro/settings/mcp.json`                                     |
+| Grok             | `$GROK_HOME/config.toml` (default `~/.grok/config.toml`)                   | `.grok/config.toml`                                           |
+| Copilot          | `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`)     | `.mcp.json` or `.github/mcp.json`                             |
+| VS Code (legacy) | `Code/User/mcp.json` in the platform's application configuration directory | `.vscode/mcp.json`                                            |
+| Hermes           | `$HERMES_HOME/config.yaml` (default `~/.hermes/config.yaml`)               | User scope only                                               |
+| OpenClaw         | `$OPENCLAW_CONFIG_PATH` (default `~/.openclaw/openclaw.json`)              | User scope only                                               |
+| Cursor           | `~/.cursor/mcp.json`                                                       | `.cursor/mcp.json`                                            |
+| Gemini           | `~/.gemini/settings.json`                                                  | `.gemini/settings.json`                                       |
 
-The gateway configuration and SQLite metrics are stored in the user's private application config directory (`~/Library/Application Support/mcp-to-codemode` on macOS, `$XDG_CONFIG_HOME/mcp-to-codemode` or `~/.config/mcp-to-codemode` on Linux). Override with `MCP_TO_CODEMODE_HOME`. Codex TOML is serialized during migration; comments/formatting can change, while unrelated configuration values are retained. The backup restores original bytes.
+VS Code's application configuration directory is `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `$XDG_CONFIG_HOME` (default `~/.config`) on Linux. Copilot CLI and the VS Code Copilot harness share the native portable format. Use `setup vscode` for editor-managed legacy MCP files.
 
-Setup handles user-controlled local MCP settings, including stdio, Streamable HTTP and legacy SSE, environment/static-header authentication, timeouts and tool filters. Explicit unsupported settings abort migration before the harness is changed. Interactive OAuth, managed/plugin MCP servers, Kiro custom agents, and MCP resources/prompts are outside V1. A remote server that requires OAuth without declaring it in the source config will report unavailable until configured with supported credentials. Harness-native tools and permission policies are controlled by the harness. Both gateway execution tools require normal harness approval.
+- `--scope user|project|all` selects the scope (default `all`). `--project PATH` selects the project directory (default current directory). Hermes and OpenClaw accept `user` and `all` for user-level setup.
+- `--dry-run` previews the transaction without writing configuration or backups.
+- `--undo` restores the latest migration for the same agent, scope and project. Setup records exact private backups, detects external edits and refuses an undo that would invalidate a dependent project profile.
+- Project profiles inherit the user profile. Where a project entry overrides a user entry, the agent's supported configuration precedence applies.
+
+The gateway configuration and SQLite metrics are stored in `%LOCALAPPDATA%\mcp-to-codemode` on Windows, `~/Library/Application Support/mcp-to-codemode` on macOS, and `$XDG_CONFIG_HOME/mcp-to-codemode` or `~/.config/mcp-to-codemode` on Linux. Override with `MCP_TO_CODEMODE_HOME`. Existing Windows state in the previous `.config` location is reused when the native directory does not exist. Migration serializes JSON, JSONC, JSON5, TOML and YAML. Comments and formatting can change, while unrelated configuration values are retained. The backup restores original bytes.
+
+Setup handles user-controlled local MCP settings, including stdio, Streamable HTTP and legacy SSE, environment/static-header authentication, timeouts and supported tool filters. Explicit unsupported settings and conflicting gateway registrations abort migration before configuration files are modified. Interactive OAuth, managed/plugin MCP servers, input prompts, unsupported variable expressions, unsupported tool filter patterns, custom agent configurations, and MCP resources/prompts are outside automatic migration. Agent-level permission rules referring to renamed MCP tools require review. Both gateway execution tools remain subject to normal agent approval. A remote server that requires OAuth without declaring it in the source config will report unavailable until configured with supported credentials.
 
 ## Manual configuration
 
@@ -43,14 +74,13 @@ Run `mcp-to-codemode config` to manage the gateway's servers interactively, or
 use `--config FILE` to choose another gateway configuration. Use the arrow keys
 to select a server, Space to enable or disable it, `a` to add via guided prompts,
 `d` to remove with confirmation, `e` to open a private editable copy of the JSON
-configuration in `$VISUAL`, `$EDITOR` or `vi`, and `q` to quit. In vi, press Esc,
+configuration in `$VISUAL`, `$EDITOR`, or the platform default (`vi` on macOS/Linux, Notepad on Windows), and `q` to quit. In vi, press Esc,
 then type `:q` to exit, `:wq` to save and exit, or `:q!` to discard changes,
 and press Enter. The menu displays
 its absolute configuration path. Valid changes are saved atomically. Removing
 an inherited server creates a local disabled override in the child profile.
 The menu opens the nearest migrated project profile, then the migrated user profile,
-falling back to `config.json` if neither exists. If both Codex and Kiro have
-a profile at the same scope, Codex takes precedence. Use `--config FILE` to
+falling back to `config.json` if neither exists. When several agents have a profile at the same scope, Codex and then Kiro take precedence. Use `--config FILE` to
 open any other profile, including the manual configuration.
 
 Create a private JSON file and run `mcp-to-codemode serv --config /absolute/path/config.json` under any stdio MCP client.
@@ -75,9 +105,24 @@ Create a private JSON file and run `mcp-to-codemode serv --config /absolute/path
 }
 ```
 
-Use `transport: "sse"` for legacy SSE. Optional server fields include `cwd`, `env`, `headers`, `envHeaders`, `expandEnv`, `enabledTools`, `enabled`, `startupTimeoutMs`, `toolTimeoutMs`, `required` and `parallel`. `parallel` defaults to false. `expandEnv` enables `${VARIABLE}` expansion in environment values and headers. Missing referenced variables cause discovery to fail without logging credential values.
+Use `transport: "sse"` for legacy SSE. Optional server fields include `cwd`, `env`, `headers`, `envHeaders`, `expandEnv`, `enabledTools`, `enabled`, `startupTimeoutMs`, `toolTimeoutMs`, `required` and `parallel`. `parallel` defaults to false. `globToolFilters` enables `*` wildcard matching in the tool filter lists for compatible imported configurations. `expandEnv` enables `${VARIABLE}` expansion in environment values and headers. For imported configurations with `expandConnection` enabled, variable expansion also applies to the command, arguments, working directory and URL. Missing referenced variables cause discovery to fail without logging credential values.
 
 The optional `limits` object configures `deadlineMs` (120000), `cpuMs` (5000), `memoryBytes` (67108864), `maxCalls` (128), `maxCodeBytes` (65536), `maxResultBytes` (8388608), `maxOutputBytes` (262144), `catalogTtlMs` (60000) and `parallelServers` (8).
+
+## Functional architecture
+
+```mermaid
+flowchart LR
+    A[AI Agent] <-->|MCP| B[MCP-to-CodeMode]
+    B --> C[Direct tool call]
+    B --> D[TypeScript sandbox]
+    B --> E[Tool discovery]
+    C --> F[Upstream MCP servers]
+    D --> F
+    E --> F
+    F <--> G[Target services]
+    B --> H[(SQLite statistics)]
+```
 
 ## Gateway tools
 
@@ -166,7 +211,7 @@ npm run test:transport
 npm run test:package
 ```
 
-CI checks Biome formatting and linting, TypeScript compilation, Vitest (90% statements, branches, functions and lines), StrykerJS (90% mutation score), Semgrep TypeScript/security-audit rules and Trivy high/critical vulnerabilities, secrets and misconfigurations. The npm tarball is built and smoke-tested in CI.
+CI checks Biome formatting and linting, TypeScript compilation, Vitest (90% statements, branches, functions and lines), StrykerJS (90% mutation score), Semgrep TypeScript/security-audit rules and Trivy high/critical vulnerabilities, secrets and misconfigurations. The npm tarball, CLI and three upstream transports are tested on Windows, macOS and Linux with Node.js 22 and 24.
 
 With Semgrep and Trivy installed locally, run the security gates independently:
 

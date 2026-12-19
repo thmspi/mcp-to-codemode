@@ -429,3 +429,108 @@ it('limits concurrency between distinct MCP servers', async () => {
   expect(second).toHaveBeenCalledTimes(1);
   await gateway.close();
 });
+
+it('expands migrated connection references without exposing unresolved credentials', () => {
+  vi.stubEnv('FIXTURE_COMMAND', 'C:\\Program Files\\node.exe');
+  vi.stubEnv('FIXTURE_ARG', 'argument with spaces');
+  vi.stubEnv('FIXTURE_CWD', 'C:\\workspace space');
+  vi.stubEnv('FIXTURE_HOST', 'example.test');
+  try {
+    transportFor(
+      ServerSchema.parse({
+        command: `\${FIXTURE_COMMAND}`,
+        args: [`\${FIXTURE_ARG}`],
+        cwd: `\${FIXTURE_CWD}`,
+        expandConnection: true,
+      }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'stdio',
+      options: {
+        command: 'C:\\Program Files\\node.exe',
+        args: ['argument with spaces'],
+        cwd: 'C:\\workspace space',
+      },
+    });
+    transportFor(
+      ServerSchema.parse({
+        transport: 'http',
+        url: `https://\${FIXTURE_HOST}/mcp`,
+        expandConnection: true,
+      }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'http',
+      options: { url: 'https://example.test/mcp' },
+    });
+    vi.stubEnv('FIXTURE_HOST', 'user:secret@example.test');
+    expect(() =>
+      transportFor(
+        ServerSchema.parse({
+          transport: 'http',
+          url: `https://\${FIXTURE_HOST}/mcp`,
+          expandConnection: true,
+        }),
+        100,
+      ),
+    ).toThrow('Invalid upstream URL');
+    vi.stubEnv('FIXTURE_HOST', 'user@example.test');
+    expect(() =>
+      transportFor(
+        ServerSchema.parse({
+          transport: 'http',
+          url: `https://\${FIXTURE_HOST}/mcp`,
+          expandConnection: true,
+        }),
+        100,
+      ),
+    ).toThrow('Invalid upstream URL');
+    vi.stubEnv('FIXTURE_HOST', undefined);
+    expect(() =>
+      transportFor(
+        ServerSchema.parse({
+          transport: 'http',
+          url: `https://\${FIXTURE_HOST}/mcp`,
+          expandConnection: true,
+        }),
+        100,
+      ),
+    ).toThrow('Missing environment variable: FIXTURE_HOST');
+    for (const url of ['ftp://example.test', 'file:///test'])
+      expect(() =>
+        transportFor({ ...ServerSchema.parse({ command: 'node' }), transport: 'http', url }, 100),
+      ).toThrow('Invalid upstream URL');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('does not expand legacy connection arguments without an explicit option', () => {
+  vi.stubEnv('FIXTURE_ARG', 'resolved');
+  try {
+    transportFor(
+      ServerSchema.parse({
+        command: `\${FIXTURE_ARG}`,
+        args: [`\${FIXTURE_ARG}`],
+        cwd: `\${FIXTURE_ARG}`,
+      }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'stdio',
+      options: { command: `\${FIXTURE_ARG}`, args: [`\${FIXTURE_ARG}`], cwd: `\${FIXTURE_ARG}` },
+    });
+    transportFor(
+      ServerSchema.parse({ transport: 'http', url: `https://example.test/\${FIXTURE_ARG}` }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'http',
+      options: { url: 'https://example.test/$%7BFIXTURE_ARG%7D' },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
