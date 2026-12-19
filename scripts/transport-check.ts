@@ -2,15 +2,17 @@
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { ConfigSchema } from '../dist/config.js';
 import { Gateway } from '../dist/gateway.js';
+import { GATEWAY, harnesses, harnessPaths, setup } from '../dist/setup.js';
+import { entriesFor, object, parseDocument, serialize } from '../dist/setup-adapters.js';
 import { invocation, Stats } from '../dist/stats.js';
 
 let stream: ServerResponse | undefined;
@@ -155,6 +157,65 @@ try {
     assert.deepEqual(result.structuredContent, { result: 'test' });
   } finally {
     await client.close();
+  }
+  // Launch every agent's generated registration with its real stdio arguments.
+  // Project configurations exercise inherited user servers through the same gateway.
+  for (const harness of harnesses) {
+    const root = join(directory, harness);
+    const options = {
+      harness,
+      home: join(root, 'user home'),
+      project: join(root, 'project space'),
+      state: join(root, 'app state'),
+      env: {},
+    };
+    const [userPath, projectPath] = harnessPaths(
+      harness,
+      options.project,
+      options.home,
+      options.env,
+    );
+    const original = new Map<string, string>();
+    const writeNative = (path: string, name: string) => {
+      const data = {};
+      entriesFor(harness, data)[name] = {
+        command: process.env.M2C_FIXTURE_COMMAND,
+        args: ['--experimental-strip-types', fixture, 'argument with spaces'],
+        env: { M2C_TEST_TOKEN: 'value with spaces' },
+      };
+      const bytes = serialize(harness, data);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes);
+      original.set(path, bytes);
+    };
+    writeNative(userPath, 'inherited');
+    if (projectPath !== userPath) writeNative(projectPath, 'workspace');
+    const report = setup(options);
+    assert.equal(report.action, 'migrated');
+    const path = projectPath === userPath ? userPath : projectPath;
+    const entry = object(entriesFor(harness, parseDocument(harness, readFileSync(path)))[GATEWAY]);
+    const migrated = new Client({ name: 'migration-smoke', version: '1' });
+    try {
+      await migrated.connect(
+        new StdioClientTransport({
+          command: entry.command as string,
+          args: entry.args as string[],
+          env: entry.env as Record<string, string>,
+        }),
+      );
+      for (const name of projectPath === userPath ? ['inherited'] : ['inherited', 'workspace']) {
+        const result = await migrated.callTool({
+          name: 'call_tool',
+          arguments: { server: name, tool: 'echo', arguments: { value: harness } },
+        });
+        assert.deepEqual(result.structuredContent, { value: harness }, `${harness}: ${name}`);
+      }
+    } finally {
+      await migrated.close();
+    }
+    assert.equal(setup({ ...options, undo: true }).action, 'undone');
+    for (const [file, bytes] of original) assert.equal(readFileSync(file, 'utf8'), bytes);
+    console.log(`Verified ${harness} migration and gateway registration.`);
   }
   console.log('Stdio, Streamable HTTP, SSE and the packaged CLI passed.');
 } finally {
