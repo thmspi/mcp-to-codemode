@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Automatic MCP migration for Claude Code, Grok CLI, GitHub Copilot CLI and VS Code Copilot, legacy VS Code, Hermes Agent, OpenClaw, Cursor and Gemini CLI, with dry runs, profile inheritance and transactional undo.
+- Native Windows support for Node.js 22.13+, including application state, Notepad, npm shims and CI smoke tests on Node.js 22 and 24.
+- README compatibility matrix, migration examples and Mermaid architecture diagram.
+
 ## [0.1.1] — 2026-12-19
 
 ### Fixed

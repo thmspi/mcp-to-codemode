@@ -85,11 +85,22 @@ await once(http, 'listening');
 const address = http.address();
 if (!address || typeof address === 'string') throw new Error('Missing fixture address');
 const url = `http://127.0.0.1:${address.port}`;
-const directory = mkdtempSync(join(tmpdir(), 'm2c-transport-'));
+const directory = mkdtempSync(join(tmpdir(), 'm2c transport space-'));
 const fixture = fileURLToPath(new URL('../tests/fixture-server.ts', import.meta.url));
+// The SDK's stdio transport uses cross-spawn, which handles npm-style .cmd shims.
+const shim = join(directory, 'fixture server.cmd');
+if (process.platform === 'win32') writeFileSync(shim, `@echo off\r\n"${process.execPath}" %*\r\n`);
+process.env.M2C_FIXTURE_COMMAND = process.platform === 'win32' ? shim : process.execPath;
+process.env.M2C_FIXTURE_PATH = fixture;
 const config = ConfigSchema.parse({
   servers: {
-    stdio: { command: process.execPath, args: ['--experimental-strip-types', fixture] },
+    stdio: {
+      command: `\${M2C_FIXTURE_COMMAND}`,
+      args: ['--experimental-strip-types', `\${M2C_FIXTURE_PATH}`, 'argument with spaces'],
+      cwd: directory,
+      expandConnection: true,
+      env: { M2C_TEST_TOKEN: 'value with spaces' },
+    },
     http: {
       transport: 'http',
       url: `${url}/mcp`,
@@ -128,7 +139,11 @@ try {
       new StdioClientTransport({
         command: process.execPath,
         args: [cli, 'serv', '--config', configPath],
-        env: { MCP_TO_CODEMODE_HOME: directory },
+        env: {
+          MCP_TO_CODEMODE_HOME: directory,
+          M2C_FIXTURE_COMMAND: process.env.M2C_FIXTURE_COMMAND,
+          M2C_FIXTURE_PATH: fixture,
+        },
       }),
     );
     const result = await client.callTool({

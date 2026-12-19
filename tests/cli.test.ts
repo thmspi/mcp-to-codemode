@@ -138,14 +138,16 @@ it('renders the complete help menu and reports CLI errors', async () => {
     process.argv = ['node', 'cli', '--help'];
     expect(await main()).toBe(0);
     expect(log).toHaveBeenLastCalledWith(
-      `mcp-to-codemode ${version}\n\nUsage:\n  mcp-to-codemode serv [--config FILE] [--profile NAME]\n  mcp-to-codemode config [--config FILE]\n  mcp-to-codemode setup codex|kiro [--scope user|project|all] [--project PATH] [--dry-run] [--undo]\n  mcp-to-codemode stats [--json] [--days DAYS] [--model-latency SECONDS] [--profile NAME]\n  mcp-to-codemode completion zsh\n`,
+      `mcp-to-codemode ${version}\n\nUsage:\n  mcp-to-codemode serv [--config FILE] [--profile NAME]\n  mcp-to-codemode config [--config FILE]\n  mcp-to-codemode setup codex|kiro|claude|grok|copilot|vscode|hermes|openclaw|cursor|gemini [--scope user|project|all] [--project PATH] [--dry-run] [--undo]\n  mcp-to-codemode stats [--json] [--days DAYS] [--model-latency SECONDS] [--profile NAME]\n  mcp-to-codemode completion zsh\n`,
     );
     expect(await main(['unrecognized'])).toBe(1);
     expect(error).toHaveBeenLastCalledWith('mcp-to-codemode: Unknown command: unrecognized');
     expect(await main(['setup', 'codex', '--scope', 'invalid'])).toBe(1);
     expect(error).toHaveBeenLastCalledWith('mcp-to-codemode: Invalid scope');
     expect(await main(['setup', 'invalid'])).toBe(1);
-    expect(error).toHaveBeenLastCalledWith('mcp-to-codemode: Expected setup codex or setup kiro');
+    expect(error).toHaveBeenLastCalledWith(
+      'mcp-to-codemode: Expected setup codex|kiro|claude|grok|copilot|vscode|hermes|openclaw|cursor|gemini',
+    );
   } finally {
     process.argv = argv;
     log.mockRestore();

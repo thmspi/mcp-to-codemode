@@ -10,7 +10,7 @@ import { zshCompletion } from './completion.ts';
 import { loadConfig, stateDirectory } from './config.ts';
 import { configure } from './config-menu.ts';
 import { Gateway } from './gateway.ts';
-import { defaultConfigPath, type Harness, type Scope, setup } from './setup.ts';
+import { defaultConfigPath, type Harness, harnesses, type Scope, setup } from './setup.ts';
 import { Stats } from './stats.ts';
 import { paint } from './terminal.ts';
 import { version } from './version.ts';
@@ -20,7 +20,7 @@ const help = `mcp-to-codemode ${version}
 Usage:
   mcp-to-codemode serv [--config FILE] [--profile NAME]
   mcp-to-codemode config [--config FILE]
-  mcp-to-codemode setup codex|kiro [--scope user|project|all] [--project PATH] [--dry-run] [--undo]
+  mcp-to-codemode setup ${harnesses.join('|')} [--scope user|project|all] [--project PATH] [--dry-run] [--undo]
   mcp-to-codemode stats [--json] [--days DAYS] [--model-latency SECONDS] [--profile NAME]
   mcp-to-codemode completion zsh
 `;
@@ -118,8 +118,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         },
       });
       const [harness] = positionals;
-      if (positionals.length !== 1 || !['codex', 'kiro'].includes(harness))
-        throw new Error('Expected setup codex or setup kiro');
+      if (positionals.length !== 1 || !harnesses.includes(harness as Harness))
+        throw new Error(`Expected setup ${harnesses.join('|')}`);
       if (!['user', 'project', 'all'].includes(values.scope)) throw new Error('Invalid scope');
       console.log(
         JSON.stringify(

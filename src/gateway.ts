@@ -11,7 +11,7 @@ import { McpServer, type CallToolResult as ServerResult } from '@modelcontextpro
 import { Ajv } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { z } from 'zod';
-import { type Config, environment, headers, permits, type ServerConfig } from './config.ts';
+import { type Config, environment, expand, headers, permits, type ServerConfig } from './config.ts';
 import { declarations } from './declarations.ts';
 import { runSandbox, type SandboxRunner } from './sandbox.ts';
 import { type Invocation, invocation, payloadBytes, type Stats } from './stats.ts';
@@ -30,18 +30,22 @@ export function transportFor(config: ServerConfig, maxBufferSize: number): Trans
   if (config.transport === 'stdio') {
     if (!config.command) throw new Error('Missing stdio command');
     return new StdioClientTransport({
-      command: config.command,
-      args: config.args,
-      cwd: config.cwd,
+      command: expand(config.command, config.expandConnection ?? false),
+      args: config.args.map((arg) => expand(arg, config.expandConnection ?? false)),
+      cwd:
+        config.cwd === undefined ? undefined : expand(config.cwd, config.expandConnection ?? false),
       env: { ...getDefaultEnvironment(), ...environment(config) },
       maxBufferSize,
     });
   }
   if (!config.url) throw new Error('Missing upstream URL');
+  const url = new URL(expand(config.url, config.expandConnection ?? false));
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    throw new Error('Invalid upstream URL');
   const options = { requestInit: { headers: headers(config) } };
   return config.transport === 'sse'
-    ? new SSEClientTransport(new URL(config.url), options)
-    : new StreamableHTTPClientTransport(new URL(config.url), options);
+    ? new SSEClientTransport(url, options)
+    : new StreamableHTTPClientTransport(url, options);
 }
 const ajv = new Ajv({ strict: false, validateSchema: true, addUsedSchema: false });
 const ajv2020 = new Ajv2020({ strict: false, validateSchema: true, addUsedSchema: false });

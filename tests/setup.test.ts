@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { expect, it } from 'vitest';
 import { loadConfig } from '../src/config.ts';
@@ -54,7 +54,7 @@ it('migrates Codex global/project scopes, preserves overrides and restores origi
   expect(parsed.mcp_servers.alpha.enabled).toBe(false);
   expect(parsed.mcp_servers.disabled.enabled).toBe(false);
   const profile = parsed.mcp_servers[GATEWAY].args[3];
-  expect(statSync(profile).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect(statSync(profile).mode & 0o777).toBe(0o600);
   expect(loadConfig(profile).servers.alpha).toMatchObject({
     enabled: true,
     enabledTools: ['one'],
@@ -168,7 +168,7 @@ it('normalizes supported connection settings and rejects unsupported options', (
     '/project',
   );
   expect(config).toMatchObject({
-    cwd: '/project/sub',
+    cwd: resolve('/project', 'sub'),
     startupTimeoutMs: 2000,
     toolTimeoutMs: 3000,
     envVars: ['TOKEN'],
@@ -194,8 +194,8 @@ it('normalizes supported connection settings and rejects unsupported options', (
   ])
     expect(() => normalize('codex', raw)).toThrow();
   expect(harnessPaths('codex', '/workspace', '/home', { CODEX_HOME: '/custom' })).toEqual([
-    '/custom/config.toml',
-    '/workspace/.codex/config.toml',
+    join('/custom', 'config.toml'),
+    join('/workspace', '.codex', 'config.toml'),
   ]);
 });
 it('supports explicit project setup and refuses to undo a required parent profile', () => {
@@ -273,7 +273,7 @@ it('imports all supported Codex and Kiro connection settings', () => {
   expect(kiro).toMatchObject({
     command: 'node',
     args: ['server.js'],
-    cwd: '/project/nested',
+    cwd: resolve('/project', 'nested'),
     env: { KEY: 'value' },
     transport: 'stdio',
     disabledTools: ['delete'],
@@ -452,15 +452,15 @@ it('stores exact profile identities, lock recovery, migration modes and journal 
     files: [userProfile, user, localProfile, local],
     profiles: [userProfile, localProfile],
   });
-  expect(statSync(user).mode & 0o777).toBe(0o640);
+  if (process.platform !== 'win32') expect(statSync(user).mode & 0o777).toBe(0o640);
   const files = readdirSync(journalDir);
   expect(files).toHaveLength(1);
   const journal = join(journalDir, files[0]);
-  expect(statSync(journal).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect(statSync(journal).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(journal, 'utf8')).status).toBe('complete');
   write(join(journalDir, 'not-a-journal.txt'), 'invalid');
   expect(setup({ ...options, undo: true }).files).toEqual([userProfile, user, localProfile, local]);
-  expect(statSync(user).mode & 0o777).toBe(0o640);
+  if (process.platform !== 'win32') expect(statSync(user).mode & 0o777).toBe(0o640);
   expect(JSON.parse(readFileSync(journal, 'utf8')).status).toBe('undone');
   expect(setup({ ...options, undo: true })).toEqual({ action: 'nothing to undo', files: [] });
 });

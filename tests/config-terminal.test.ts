@@ -76,9 +76,14 @@ it('drives the terminal, honors editor priority and restores raw mode', async ()
       [expect.stringContaining('config.json')],
       { stdio: 'inherit' },
     );
-    expect(mocks.spawn).toHaveBeenNthCalledWith(3, 'vi', [expect.stringContaining('config.json')], {
-      stdio: 'inherit',
-    });
+    expect(mocks.spawn).toHaveBeenNthCalledWith(
+      3,
+      process.platform === 'win32' ? 'notepad.exe' : 'vi',
+      [expect.stringContaining('config.json')],
+      {
+        stdio: 'inherit',
+      },
+    );
     expect(rl.question.mock.calls.flat().join('')).toContain('Editor exited unsuccessfully');
     expect(rl.question.mock.calls.flat().join('')).toContain('editor missing');
     expect(rl.close).toHaveBeenCalledTimes(3);

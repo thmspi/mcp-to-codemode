@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [pack] = JSON.parse(execFileSync('npm', ['pack', '--json'], { encoding: 'utf8' }));
+const npm = process.env.npm_execpath;
+const runNpm = (args, options) =>
+  npm
+    ? execFileSync(process.execPath, [npm, ...args], options)
+    : execFileSync('npm', args, options);
+const [pack] = JSON.parse(runNpm(['pack', '--json'], { encoding: 'utf8' }));
 const paths = pack.files.map(({ path }) => path);
 for (const path of paths) {
   assert.match(path, /^(README\.md|LICENSE|package\.json|dist\/[^/]+\.js)$/);
@@ -20,10 +25,9 @@ for (const path of [
   assert.ok(paths.includes(path), `Missing ${path}`);
 }
 const tarball = resolve(pack.filename);
-const directory = mkdtempSync(join(tmpdir(), 'm2c-package-'));
+const directory = mkdtempSync(join(tmpdir(), 'm2c package space-'));
 try {
-  execFileSync(
-    'npm',
+  runNpm(
     [
       'install',
       '--prefix',
@@ -39,7 +43,14 @@ try {
   const cli = join(directory, 'node_modules', '.bin', 'mcp-to-codemode');
   const env = { ...process.env, MCP_TO_CODEMODE_HOME: join(directory, 'state') };
   const runCli = (args) => {
-    const result = spawnSync(cli, args, { encoding: 'utf8', env });
+    const result =
+      process.platform === 'win32'
+        ? spawnSync(
+            process.env.ComSpec ?? 'cmd.exe',
+            ['/d', '/s', '/c', `""${cli}.cmd" ${args.join(' ')}"`],
+            { encoding: 'utf8', env, windowsVerbatimArguments: true },
+          )
+        : spawnSync(cli, args, { encoding: 'utf8', env });
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /SQLite is an experimental feature/);
     return result.stdout;

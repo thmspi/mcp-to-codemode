@@ -32,9 +32,11 @@ export const ServerSchema = z
     envHeaders: Strings.default({}),
     bearerTokenEnvVar: z.string().optional(),
     expandEnv: z.boolean().default(false),
+    expandConnection: z.boolean().optional(),
     enabled: z.boolean().default(true),
     enabledTools: z.array(z.string()).optional(),
     disabledTools: z.array(z.string()).default([]),
+    globToolFilters: z.boolean().optional(),
     startupTimeoutMs: Positive.default(10_000),
     toolTimeoutMs: Positive.default(60_000),
     parallel: z.boolean().default(false),
@@ -58,7 +60,11 @@ export const ServerSchema = z
     } else {
       let url: URL | undefined;
       try {
-        url = new URL(config.url ?? '');
+        url = new URL(
+          config.expandConnection
+            ? (config.url ?? '').replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, 'placeholder')
+            : (config.url ?? ''),
+        );
       } catch {
         /* Invalid URL is handled below. */
       }
@@ -101,11 +107,29 @@ export const ConfigSchema = z.strictObject({
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
+// OpenClaw supports wildcard tool names. Match '*' without interpreting
+// regular expression metacharacters or backtracking on untrusted tool names.
+function matchesTool(pattern: string, name: string, glob: boolean): boolean {
+  if (!glob || !pattern.includes('*')) return pattern === name;
+  const segments = pattern.split('*');
+  const first = segments.shift() as string;
+  const last = segments.pop() as string;
+  if (!name.startsWith(first) || !name.endsWith(last)) return false;
+  let offset = first.length;
+  const end = name.length - last.length;
+  for (const segment of segments) {
+    const index = name.indexOf(segment, offset);
+    if (index < 0) return false;
+    offset = index + segment.length;
+  }
+  return offset <= end;
+}
 export function permits(config: ServerConfig, name: string): boolean {
+  const matches = (pattern: string) => matchesTool(pattern, name, config.globToolFilters ?? false);
   return (
     config.enabled &&
-    !config.disabledTools.includes(name) &&
-    (config.enabledTools === undefined || config.enabledTools.includes(name))
+    !config.disabledTools.some(matches) &&
+    (config.enabledTools === undefined || config.enabledTools.some(matches))
   );
 }
 export function requireEnv(name: string, env = process.env): string {
@@ -142,6 +166,11 @@ export function headers(config: ServerConfig, env = process.env): Record<string,
   return Object.fromEntries(result);
 }
 export function stateDirectory(env = process.env, home = homedir(), os = platform()): string {
+  if (os === 'win32' && !env.MCP_TO_CODEMODE_HOME) {
+    const legacy = resolve(env.XDG_CONFIG_HOME ?? join(home, '.config'), 'mcp-to-codemode');
+    const native = resolve(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'mcp-to-codemode');
+    return !existsSync(native) && existsSync(legacy) ? legacy : native;
+  }
   return resolve(
     env.MCP_TO_CODEMODE_HOME ??
       (os === 'darwin'
@@ -151,7 +180,7 @@ export function stateDirectory(env = process.env, home = homedir(), os = platfor
 }
 export function privateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
-  chmodSync(path, 0o700);
+  if (process.platform !== 'win32') chmodSync(path, 0o700);
 }
 export function readOptional(path: string): Buffer | undefined {
   try {
@@ -169,7 +198,7 @@ export function atomicWrite(path: string, data: Buffer | string, mode = 0o600): 
   const fd = openSync(temporary, 'wx', mode);
   try {
     try {
-      fchmodSync(fd, mode);
+      if (process.platform !== 'win32') fchmodSync(fd, mode);
       writeFileSync(fd, data);
       fsyncSync(fd);
     } finally {
@@ -184,7 +213,7 @@ export function readConfig(path: string): Config {
   const contents = readFileSync(path, 'utf8');
   let value: unknown;
   try {
-    value = JSON.parse(contents);
+    value = JSON.parse(contents.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('Invalid gateway configuration JSON');
   }

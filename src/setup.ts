@@ -13,7 +13,6 @@ import {
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import {
   atomicWrite,
   ConfigSchema,
@@ -25,49 +24,31 @@ import {
 } from './config.ts';
 
 export const GATEWAY = 'mcp_to_codemode';
-export type Harness = 'codex' | 'kiro';
+export { type Harness, harnesses, harnessPaths } from './setup-adapters.ts';
+
+import {
+  disable,
+  disabled,
+  entriesFor,
+  gatewaySettings,
+  type Harness,
+  harnesses,
+  harnessPaths,
+  json,
+  normalizeAdapter,
+  type Obj,
+  object,
+  parseDocument,
+  serialize,
+  userOnly,
+} from './setup-adapters.ts';
 export type Scope = 'user' | 'project' | 'all';
-type Obj = Record<string, unknown>;
-const object = (value: unknown): Obj => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error('Expected configuration object');
-  return value as Obj;
-};
-const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 20);
-const disabled = (harness: Harness, entry: Obj) =>
-  harness === 'codex' ? entry.enabled === false : entry.disabled === true;
-function disable(harness: Harness, entry: Obj) {
-  if (harness === 'codex') entry.enabled = false;
-  else entry.disabled = true;
-}
-export function harnessPaths(
-  harness: Harness,
-  project: string,
-  home = homedir(),
-  env = process.env,
-): [string, string] {
-  return harness === 'codex'
-    ? [
-        join(env.CODEX_HOME ?? join(home, '.codex'), 'config.toml'),
-        join(project, '.codex', 'config.toml'),
-      ]
-    : [join(home, '.kiro', 'settings', 'mcp.json'), join(project, '.kiro', 'settings', 'mcp.json')];
-}
-function document(harness: Harness, bytes?: Buffer) {
-  let value: unknown = {};
-  if (bytes) {
-    try {
-      value = harness === 'codex' ? parseToml(bytes.toString()) : JSON.parse(bytes.toString());
-    } catch {
-      throw new Error('Invalid harness configuration');
-    }
-  }
-  const data = object(value);
-  const key = harness === 'codex' ? 'mcp_servers' : 'mcpServers';
-  const entries = object(data[key] ?? {});
-  data[key] = entries;
-  return { data, entries };
+function document(harness: Harness, bytes?: Buffer, project = false) {
+  let data = parseDocument(harness, bytes);
+  if (harness === 'copilot' && project && !Object.hasOwn(data, 'mcpServers'))
+    data = { mcpServers: data };
+  return { data, entries: entriesFor(harness, data), before: bytes?.toString('base64') ?? null };
 }
 const CODEX_FIELDS = new Set([
   'command',
@@ -109,6 +90,7 @@ const KIRO_FIELDS = new Set([
   'cwd',
 ]);
 export function normalize(harness: Harness, raw: Obj, project?: string): ServerConfig {
+  if (harness !== 'codex' && harness !== 'kiro') return normalizeAdapter(harness, raw, project);
   const unsupported = Object.keys(raw).filter(
     (key) => !(harness === 'codex' ? CODEX_FIELDS : KIRO_FIELDS).has(key),
   );
@@ -119,11 +101,19 @@ export function normalize(harness: Harness, raw: Obj, project?: string): ServerC
   )
     throw new Error('Unsupported executor or exposure settings');
   if (
-    Object.values(object(raw.tools ?? {})).some((value) =>
-      Object.keys(object(value)).some((key) => key !== 'approval_mode'),
+    Object.values(object(raw.tools ?? {})).some(
+      (value) =>
+        Object.keys(object(value)).some((key) => key !== 'approval_mode') ||
+        (Object.hasOwn(object(value), 'approval_mode') &&
+          !['auto', 'prompt', 'approve'].includes(String(object(value).approval_mode))),
     )
   )
     throw new Error('Unsupported per-tool settings');
+  if (
+    raw.default_tools_approval_mode !== undefined &&
+    !['auto', 'prompt', 'approve'].includes(String(raw.default_tools_approval_mode))
+  )
+    throw new Error('Unsupported tool approval mode');
   if (
     (raw.startup_readiness ?? 'connection') !== 'connection' ||
     raw.tool_input_schema_max_bytes !== undefined
@@ -310,6 +300,12 @@ function gatewayEntry(
     for (const variable of [...Object.values(server.envHeaders), server.bearerTokenEnvVar]) {
       if (variable && !Object.hasOwn(server.env, variable)) variables.add(variable);
     }
+    if (server.expandConnection) {
+      for (const value of [server.command, server.cwd, server.url, ...server.args]) {
+        for (const match of (value ?? '').matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g))
+          variables.add(match[1]);
+      }
+    }
     if (server.expandEnv) {
       for (const value of Object.values(server.env)) {
         for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g))
@@ -323,6 +319,8 @@ function gatewayEntry(
     }
   }
   variables.delete('MCP_TO_CODEMODE_HOME');
+  if (harness !== 'codex' && harness !== 'kiro')
+    return gatewaySettings(harness, entry, [...variables].sort());
   return harness === 'codex'
     ? {
         ...entry,
@@ -346,14 +344,38 @@ function gatewayEntry(
         requestTimeout: 180000,
       };
 }
-function change(path: string, after: string, permissions = 0o600): Change {
+function change(
+  path: string,
+  after: string,
+  permissions = 0o600,
+  before = readEncoded(path),
+): Change {
   return {
     path,
-    before: readEncoded(path),
+    before,
     after: Buffer.from(after).toString('base64'),
     beforeMode: mode(path),
     afterMode: permissions,
   };
+}
+function validateGateway(
+  harness: Harness,
+  entries: Obj,
+  source: string,
+  profile: string,
+  profileName: string,
+) {
+  const gateway = gatewayEntry(harness, profile, profileName);
+  if (Object.hasOwn(entries, GATEWAY)) {
+    const old = object(entries[GATEWAY]);
+    if (
+      old.command !== gateway.command ||
+      !Array.isArray(old.args) ||
+      JSON.stringify(old.args.slice(1)) !== JSON.stringify(gateway.args.slice(1)) ||
+      !existsSync(profile)
+    )
+      throw new Error(`Gateway name already in use: ${source}`);
+  }
 }
 function planScope(
   harness: Harness,
@@ -364,26 +386,27 @@ function planScope(
   project?: string,
   userEntries: Obj = {},
   inheritedProfiles: Record<string, ServerConfig> = {},
+  sourceDocument = document(harness, readOptional(source)),
 ) {
-  const { data, entries } = document(harness, readOptional(source));
-  const previous = existsSync(profile) ? readConfig(profile) : ConfigSchema.parse({});
+  const { data, entries } = sourceDocument;
+  const profileBefore = readEncoded(profile);
+  const previous = profileBefore !== null ? readConfig(profile) : ConfigSchema.parse({});
   const imported = new Map(Object.entries(previous.servers));
-  const gateway = gatewayEntry(harness, profile, profileName);
-  if (Object.hasOwn(entries, GATEWAY)) {
-    const old = object(entries[GATEWAY]);
-    if (
-      !Array.isArray(old.args) ||
-      JSON.stringify(old.args.slice(1)) !== JSON.stringify(gateway.args.slice(1)) ||
-      !existsSync(profile)
-    )
-      throw new Error(`Gateway name already in use: ${source}`);
-  }
+  validateGateway(harness, entries, source, profile, profileName);
   const migrated: string[] = [];
   for (const [name, value] of Object.entries(entries)) {
     if (name === GATEWAY) continue;
     const raw = object(value);
-    if (disabled(harness, raw) && !imported.get(name)?.enabled) {
-      if (parent) imported.set(name, ServerSchema.parse({ enabled: false }));
+    if (disabled(harness, raw)) {
+      if (imported.has(name)) continue;
+      if (harness !== 'codex' && harness !== 'kiro') {
+        try {
+          imported.set(name, normalize(harness, raw, project));
+        } catch {
+          // Disabled native connections cannot expose tools. Keep their original definition.
+          imported.set(name, ServerSchema.parse({ enabled: false }));
+        }
+      } else if (parent) imported.set(name, ServerSchema.parse({ enabled: false }));
       continue;
     }
     const inherited = Object.hasOwn(userEntries, name) ? object(userEntries[name]) : {};
@@ -401,7 +424,8 @@ function planScope(
       // Codex layers nested connection tables. Kiro may replace a complete server,
       // while a partial override inherits omitted connection fields.
       const merged =
-        harness === 'kiro' && (raw.command !== undefined || raw.url !== undefined)
+        harness !== 'codex' &&
+        (harness !== 'kiro' || raw.command !== undefined || raw.url !== undefined)
           ? { ...raw }
           : { ...inherited, ...raw };
       if (harness === 'codex') {
@@ -414,7 +438,7 @@ function planScope(
     } catch {
       throw new Error(`Cannot migrate server ${name}: unsupported or invalid settings`);
     }
-    disable(harness, raw);
+    disable(harness, entries, name);
     migrated.push(name);
   }
   const config = ConfigSchema.parse({ ...previous, parent, servers: Object.fromEntries(imported) });
@@ -423,8 +447,8 @@ function planScope(
     ...config.servers,
   });
   const candidates = [
-    change(profile, json(config)),
-    change(source, harness === 'codex' ? stringifyToml(data) : json(data), mode(source)),
+    change(profile, json(config), 0o600, profileBefore),
+    change(source, serialize(harness, data), mode(source), sourceDocument.before),
   ];
   return { changes: candidates.filter((item) => item.before !== item.after), migrated, config };
 }
@@ -449,7 +473,7 @@ function acquire(path: string): () => void {
   }
   writeFileSync(fd, String(process.pid));
   closeSync(fd);
-  chmodSync(path, 0o600);
+  if (process.platform !== 'win32') chmodSync(path, 0o600);
   return () => unlinkSync(path);
 }
 export function defaultConfigPath(state: string, project = process.cwd()): string {
@@ -457,13 +481,13 @@ export function defaultConfigPath(state: string, project = process.cwd()): strin
   // Match a project profile from its root or any working directory below it.
   for (let directory = resolve(project); ; directory = dirname(directory)) {
     const key = digest(directory);
-    for (const harness of ['codex', 'kiro']) {
+    for (const harness of harnesses) {
       const profile = join(profiles, `${harness}-${key}.json`);
       if (existsSync(profile)) return profile;
     }
     if (dirname(directory) === directory) break;
   }
-  for (const harness of ['codex', 'kiro']) {
+  for (const harness of harnesses) {
     const profile = join(profiles, `${harness}-user.json`);
     if (existsSync(profile)) return profile;
   }
@@ -489,8 +513,12 @@ export function setup(options: SetupOptions) {
     home = homedir(),
     env = process.env,
   } = options;
+  if (scope === 'project' && userOnly(harness))
+    throw new Error('This agent supports user scope only');
   const project = resolve(options.project),
     [userPath, projectPath] = harnessPaths(harness, project, home, env);
+  if (scope === 'project' && projectPath === userPath)
+    throw new Error('User and project configuration paths coincide');
   const key = digest(project),
     profiles = join(state, 'profiles'),
     userProfile = join(profiles, `${harness}-user.json`),
@@ -502,10 +530,94 @@ export function setup(options: SetupOptions) {
     const changes: Change[] = [],
       migrated: string[] = [],
       selectedProfiles: string[] = [];
-    const userEntries = document(harness, readOptional(userPath)).entries;
+    const userDocument = document(harness, readOptional(userPath));
+    const userEntries = structuredClone(userDocument.entries);
+    let localClaude: Obj | undefined;
+    if (harness === 'claude') {
+      const projects = object(userDocument.data.projects ?? {});
+      if (Object.hasOwn(projects, project)) localClaude = object(projects[project]);
+    }
+    const localEntries = localClaude ? object(localClaude.mcpServers ?? {}) : {};
+    const claudeLocal = harness === 'claude' && Object.keys(localEntries).length > 0;
+    const alternateCopilot =
+      harness === 'copilot' &&
+      projectPath === join(project, '.mcp.json') &&
+      existsSync(join(project, '.github', 'mcp.json'));
+    const checkRestrictions = (data: Obj) => {
+      if (
+        harness === 'grok' &&
+        /MCPTool\(|"tool":"mcp"/i.test(JSON.stringify(data.permission ?? {}))
+      )
+        throw new Error('Unsupported Grok MCP permissions');
+      if (
+        harness === 'openclaw' &&
+        /__/.test(JSON.stringify([data.tools, data.agents, object(data.gateway ?? {}).tools]))
+      )
+        throw new Error('Unsupported OpenClaw MCP tool policies');
+      if (harness === 'gemini' && /mcp_/.test(JSON.stringify(data.tools ?? {})))
+        throw new Error('Unsupported Gemini MCP tool policies');
+      if (harness === 'vscode' && data.sandbox !== undefined)
+        throw new Error('Unsupported VS Code MCP sandbox');
+      if (harness === 'vscode' && Array.isArray(data.inputs) && data.inputs.length)
+        throw new Error('Unsupported VS Code MCP inputs');
+      if (
+        harness === 'gemini' &&
+        ['allowed', 'excluded', 'allowedServers', 'excludedServers', 'serverCommand'].some((key) =>
+          Object.hasOwn(object(data.mcp ?? {}), key),
+        )
+      )
+        throw new Error('Unsupported Gemini MCP restrictions');
+      if (
+        harness === 'claude' &&
+        [
+          'allowedMcpServers',
+          'deniedMcpServers',
+          'disabledMcpjsonServers',
+          'disabledMcpServers',
+        ].some((key) => Array.isArray(data[key]) && (data[key] as unknown[]).length)
+      )
+        throw new Error('Unsupported Claude MCP restrictions');
+    };
+    checkRestrictions(userDocument.data);
+    if (localClaude) checkRestrictions(localClaude);
+    if (harness === 'claude') {
+      for (const path of [
+        join(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'), 'settings.json'),
+        join(project, '.claude', 'settings.json'),
+        join(project, '.claude', 'settings.local.json'),
+      ]) {
+        const settings = parseDocument(harness, readOptional(path));
+        checkRestrictions(settings);
+        const permissions = object(settings.permissions ?? {});
+        if (JSON.stringify(permissions).includes('mcp__'))
+          throw new Error('Unsupported Claude MCP permissions');
+      }
+    }
+    if (harness === 'gemini') {
+      for (const root of [dirname(userPath), dirname(projectPath)]) {
+        const policies = join(root, 'policies');
+        if (!existsSync(policies)) continue;
+        for (const name of readdirSync(policies).filter((file) => file.endsWith('.toml'))) {
+          const bytes = readOptional(join(policies, name));
+          const policy = parseDocument('codex', bytes);
+          if (/"mcpName"|"mcp_|"toolAnnotations"/.test(JSON.stringify(policy)))
+            throw new Error('Unsupported Gemini MCP tool policies');
+        }
+      }
+    }
     let inheritedProfiles = existsSync(userProfile) ? readConfig(userProfile).servers : {};
     if (scope === 'user' || scope === 'all') {
-      const plan = planScope(harness, userPath, userProfile, `${harness}-user`);
+      const plan = planScope(
+        harness,
+        userPath,
+        userProfile,
+        `${harness}-user`,
+        undefined,
+        undefined,
+        {},
+        {},
+        userDocument,
+      );
       changes.push(...plan.changes);
       migrated.push(...plan.migrated);
       selectedProfiles.push(userProfile);
@@ -513,7 +625,7 @@ export function setup(options: SetupOptions) {
     }
     if (
       scope === 'project' ||
-      (scope === 'all' && projectPath !== userPath && existsSync(projectPath))
+      (scope === 'all' && projectPath !== userPath && (existsSync(projectPath) || claudeLocal))
     ) {
       if (
         scope === 'project' &&
@@ -522,29 +634,74 @@ export function setup(options: SetupOptions) {
         )
       )
         throw new Error('Migrate user configuration first or use --scope all');
+      if (scope === 'project' && Object.hasOwn(userEntries, GATEWAY))
+        validateGateway(harness, userEntries, userPath, userProfile, `${harness}-user`);
       const parent = existsSync(userProfile) || scope === 'all' ? userProfile : undefined;
+      const projectDocument = document(harness, readOptional(projectPath), true);
+      checkRestrictions(projectDocument.data);
+      const useLocal = claudeLocal && !existsSync(projectPath);
+      const localDocument =
+        useLocal && localClaude
+          ? {
+              data: userDocument.data,
+              entries: entriesFor(harness, localClaude),
+              before: userDocument.before,
+            }
+          : projectDocument;
+      const extraPath = join(project, '.github', 'mcp.json');
+      const extra = alternateCopilot ? document(harness, readOptional(extraPath), true) : undefined;
+      if (extra) {
+        if (Object.hasOwn(extra.entries, GATEWAY))
+          throw new Error(`Gateway name already in use: ${extraPath}`);
+        Object.assign(projectDocument.entries, { ...extra.entries, ...projectDocument.entries });
+        for (const name of Object.keys(extra.entries)) delete extra.entries[name];
+        changes.push(
+          change(extraPath, serialize(harness, extra.data), mode(extraPath), extra.before),
+        );
+      }
+      if (claudeLocal && !useLocal) {
+        if (Object.hasOwn(localEntries, GATEWAY))
+          throw new Error(`Gateway name already in use: ${userPath}`);
+        Object.assign(projectDocument.entries, localEntries);
+        if (localClaude) localClaude.mcpServers = {};
+      }
       const plan = planScope(
         harness,
-        projectPath,
+        useLocal ? userPath : projectPath,
         projectProfile,
         `${harness}-${key}`,
         parent,
         project,
         userEntries,
         inheritedProfiles,
+        localDocument,
       );
-      changes.push(...plan.changes);
+      if (claudeLocal && !useLocal)
+        plan.changes.push(
+          change(
+            userPath,
+            serialize(harness, userDocument.data),
+            mode(userPath),
+            userDocument.before,
+          ),
+        );
+      if (claudeLocal) {
+        const previous = changes.findIndex((item) => item.path === userPath);
+        if (previous !== -1) changes.splice(previous, 1);
+      }
+      changes.push(...plan.changes.filter((item) => item.before !== item.after));
       migrated.push(...plan.migrated);
       selectedProfiles.push(projectProfile);
     }
-    if (changes.length && !dryRun) {
+    const uniqueChanges = changes.filter((item) => item.before !== item.after);
+    if (uniqueChanges.length && !dryRun) {
       privateDirectory(profiles);
-      persist(directory, changes);
+      persist(directory, uniqueChanges);
     }
     return {
-      action: dryRun ? 'preview' : changes.length ? 'migrated' : 'already configured',
+      action: dryRun ? 'preview' : uniqueChanges.length ? 'migrated' : 'already configured',
       servers: [...new Set(migrated)].sort(),
-      files: changes.map((item) => item.path),
+      files: uniqueChanges.map((item) => item.path),
       profiles: selectedProfiles,
     };
   };
