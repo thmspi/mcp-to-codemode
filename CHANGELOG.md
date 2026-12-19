@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] — 2026-12-19
 
 ### Added
 
@@ -33,5 +33,6 @@
 - Top-level zsh command and flag completion.
 - Public npm package, MIT license, production-only tarball and GitHub Actions trusted publishing.
 
+[0.2.0]: https://github.com/thmspi/mcp-to-codemode/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/thmspi/mcp-to-codemode/compare/940832529897ac172c48da681af17d6f44e9cc9c...v0.1.1
 [0.1.0]: https://www.npmjs.com/package/@thmspi/mcp-to-codemode/v/0.1.0
