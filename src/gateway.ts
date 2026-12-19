@@ -30,16 +30,15 @@ export function transportFor(config: ServerConfig, maxBufferSize: number): Trans
   if (config.transport === 'stdio') {
     if (!config.command) throw new Error('Missing stdio command');
     return new StdioClientTransport({
-      command: expand(config.command, config.expandConnection ?? false),
-      args: config.args.map((arg) => expand(arg, config.expandConnection ?? false)),
-      cwd:
-        config.cwd === undefined ? undefined : expand(config.cwd, config.expandConnection ?? false),
+      command: expand(config.command, config.expandConnection),
+      args: config.args.map((arg) => expand(arg, config.expandConnection)),
+      cwd: config.cwd === undefined ? undefined : expand(config.cwd, config.expandConnection),
       env: { ...getDefaultEnvironment(), ...environment(config) },
       maxBufferSize,
     });
   }
   if (!config.url) throw new Error('Missing upstream URL');
-  const url = new URL(expand(config.url, config.expandConnection ?? false));
+  const url = new URL(expand(config.url, config.expandConnection));
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Invalid upstream URL');
   const options = { requestInit: { headers: headers(config) } };

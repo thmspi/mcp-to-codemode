@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -41,7 +41,16 @@ try {
     { stdio: 'inherit' },
   );
   const cli = join(directory, 'node_modules', '.bin', 'mcp-to-codemode');
-  const env = { ...process.env, MCP_TO_CODEMODE_HOME: join(directory, 'state') };
+  const codexHome = join(directory, 'agent config');
+  mkdirSync(codexHome);
+  const codexConfig = join(codexHome, 'config.toml');
+  const original = '[mcp_servers.local]\ncommand="node"\n';
+  writeFileSync(codexConfig, original);
+  const env = {
+    ...process.env,
+    MCP_TO_CODEMODE_HOME: join(directory, 'state'),
+    CODEX_HOME: codexHome,
+  };
   const runCli = (args) => {
     const result =
       process.platform === 'win32'
@@ -57,6 +66,17 @@ try {
   };
   assert.equal(runCli(['--version']).trim(), pack.version);
   assert.match(runCli(['completion', 'zsh']), /^#compdef mcp-to-codemode/);
+  assert.equal(
+    JSON.parse(runCli(['setup', 'codex', '--scope', 'user', '--dry-run'])).action,
+    'preview',
+  );
+  assert.equal(readFileSync(codexConfig, 'utf8'), original);
+  assert.equal(JSON.parse(runCli(['setup', 'codex', '--scope', 'user'])).action, 'migrated');
+  assert.equal(
+    JSON.parse(runCli(['setup', 'codex', '--scope', 'user', '--undo'])).action,
+    'undone',
+  );
+  assert.equal(readFileSync(codexConfig, 'utf8'), original);
   const stats = JSON.parse(runCli(['stats', '--json']));
   assert.equal(stats.codeModeExecutions, 0);
   const installed = join(directory, 'node_modules', pack.name, 'dist');

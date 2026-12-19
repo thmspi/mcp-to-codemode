@@ -506,3 +506,31 @@ it('expands migrated connection references without exposing unresolved credentia
     vi.unstubAllEnvs();
   }
 });
+
+it('does not expand legacy connection arguments without an explicit option', () => {
+  vi.stubEnv('FIXTURE_ARG', 'resolved');
+  try {
+    transportFor(
+      ServerSchema.parse({
+        command: `\${FIXTURE_ARG}`,
+        args: [`\${FIXTURE_ARG}`],
+        cwd: `\${FIXTURE_ARG}`,
+      }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'stdio',
+      options: { command: `\${FIXTURE_ARG}`, args: [`\${FIXTURE_ARG}`], cwd: `\${FIXTURE_ARG}` },
+    });
+    transportFor(
+      ServerSchema.parse({ transport: 'http', url: `https://example.test/\${FIXTURE_ARG}` }),
+      100,
+    );
+    expect(mock.transports.at(-1)).toMatchObject({
+      kind: 'http',
+      options: { url: 'https://example.test/$%7BFIXTURE_ARG%7D' },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

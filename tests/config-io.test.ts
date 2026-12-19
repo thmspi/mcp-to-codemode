@@ -86,3 +86,20 @@ it('reports actionable transport validation errors', () => {
     message: 'HTTP/SSE requires an HTTP(S) URL without embedded credentials or command settings',
   });
 });
+
+it('skips POSIX permission operations when running on Windows', () => {
+  const directory = temporary(),
+    path = join(directory, 'config.json');
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mock.writes.length = 0;
+    privateDirectory(directory);
+    expect(mock.writes).toEqual([]);
+    atomicWrite(path, '{}');
+    expect(mock.writes).toEqual(['sync', 'close', 'rename']);
+    expect(readFileSync(path, 'utf8')).toBe('{}');
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+});

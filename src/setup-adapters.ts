@@ -32,9 +32,10 @@ const toml = (harness: Harness) => harness === 'codex' || harness === 'grok';
 const enabledFlag = (harness: Harness) =>
   ['codex', 'grok', 'hermes', 'openclaw', 'copilot'].includes(harness);
 export function disabled(harness: Harness, entry: Obj): boolean {
-  return enabledFlag(harness)
-    ? entry.enabled === false
-    : harness === 'kiro' && entry.disabled === true;
+  const key = enabledFlag(harness) ? 'enabled' : harness === 'kiro' ? 'disabled' : undefined;
+  if (!key || entry[key] === undefined) return false;
+  if (typeof entry[key] !== 'boolean') throw new Error('Invalid server enablement setting');
+  return key === 'enabled' ? entry[key] === false : entry[key] === true;
 }
 export function disable(harness: Harness, entries: Obj, name: string) {
   if (enabledFlag(harness)) object(entries[name]).enabled = false;

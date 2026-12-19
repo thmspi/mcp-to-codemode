@@ -792,3 +792,25 @@ it('resolves equivalent Claude project path spellings without modifying unrelate
   );
   expect(() => setup(options)).toThrow('Conflicting Claude local project configurations');
 });
+
+it('validates native enablement flags and Codex timeout and exposure types', () => {
+  for (const agent of ['codex', 'grok', 'copilot', 'hermes', 'openclaw', 'kiro'] as const) {
+    const options = locations(agent);
+    const [user] = harnessPaths(agent, options.project, options.home, options.env);
+    const original = fixture(agent, {
+      server: { command: 'node', [agent === 'kiro' ? 'disabled' : 'enabled']: 'false' },
+    });
+    write(user, original);
+    expect(() => setup(options)).toThrow('Invalid server enablement setting');
+    expect(readFileSync(user, 'utf8')).toBe(original);
+  }
+  expect(() => normalize('codex', { command: 'node', startup_timeout_sec: '1' })).toThrow(
+    'Invalid timeout',
+  );
+  expect(() => normalize('codex', { command: 'node', tool_timeout_sec: '1' })).toThrow(
+    'Invalid timeout',
+  );
+  expect(() => normalize('codex', { command: 'node', omit_tools_from: 'all' })).toThrow(
+    'Unsupported executor or exposure settings',
+  );
+});

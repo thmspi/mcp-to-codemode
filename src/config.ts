@@ -109,7 +109,7 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 // OpenClaw supports wildcard tool names. Match '*' without interpreting
 // regular expression metacharacters or backtracking on untrusted tool names.
-function matchesTool(pattern: string, name: string, glob: boolean): boolean {
+function matchesTool(pattern: string, name: string, glob?: boolean): boolean {
   if (!glob || !pattern.includes('*')) return pattern === name;
   const segments = pattern.split('*');
   const first = segments.shift() as string;
@@ -125,7 +125,7 @@ function matchesTool(pattern: string, name: string, glob: boolean): boolean {
   return offset <= end;
 }
 export function permits(config: ServerConfig, name: string): boolean {
-  const matches = (pattern: string) => matchesTool(pattern, name, config.globToolFilters ?? false);
+  const matches = (pattern: string) => matchesTool(pattern, name, config.globToolFilters);
   return (
     config.enabled &&
     !config.disabledTools.some(matches) &&
@@ -137,7 +137,7 @@ export function requireEnv(name: string, env = process.env): string {
   if (value === undefined) throw new Error(`Missing environment variable: ${name}`);
   return value;
 }
-export function expand(value: string, enabled: boolean, env = process.env): string {
+export function expand(value: string, enabled = false, env = process.env): string {
   return enabled
     ? value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name: string) => requireEnv(name, env))
     : value;

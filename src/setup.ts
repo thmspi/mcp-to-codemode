@@ -91,13 +91,18 @@ const KIRO_FIELDS = new Set([
 ]);
 export function normalize(harness: Harness, raw: Obj, project?: string): ServerConfig {
   if (harness !== 'codex' && harness !== 'kiro') return normalizeAdapter(harness, raw, project);
+  disabled(harness, raw);
+  for (const key of ['startup_timeout_sec', 'tool_timeout_sec']) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'number') throw new Error('Invalid timeout');
+  }
   const unsupported = Object.keys(raw).filter(
     (key) => !(harness === 'codex' ? CODEX_FIELDS : KIRO_FIELDS).has(key),
   );
   if (unsupported.length) throw new Error(`Unsupported server settings: ${unsupported.join(', ')}`);
   if (
     (raw.environment_id ?? 'local') !== 'local' ||
-    (Array.isArray(raw.omit_tools_from) && raw.omit_tools_from.length)
+    (raw.omit_tools_from !== undefined &&
+      (!Array.isArray(raw.omit_tools_from) || raw.omit_tools_from.length))
   )
     throw new Error('Unsupported executor or exposure settings');
   if (
@@ -450,7 +455,7 @@ function planScope(
     change(profile, json(config), 0o600, profileBefore),
     change(source, serialize(harness, data), mode(source), sourceDocument.before),
   ];
-  return { changes: candidates.filter((item) => item.before !== item.after), migrated, config };
+  return { changes: candidates, migrated, config };
 }
 function acquire(path: string): () => void {
   let fd: number;
@@ -697,19 +702,19 @@ export function setup(options: SetupOptions) {
         const previous = changes.findIndex((item) => item.path === userPath);
         if (previous !== -1) changes.splice(previous, 1);
       }
-      changes.push(...plan.changes.filter((item) => item.before !== item.after));
+      changes.push(...plan.changes);
       migrated.push(...plan.migrated);
       selectedProfiles.push(projectProfile);
     }
-    const uniqueChanges = changes.filter((item) => item.before !== item.after);
-    if (uniqueChanges.length && !dryRun) {
+    const pendingChanges = changes.filter((item) => item.before !== item.after);
+    if (pendingChanges.length && !dryRun) {
       privateDirectory(profiles);
-      persist(directory, uniqueChanges);
+      persist(directory, pendingChanges);
     }
     return {
-      action: dryRun ? 'preview' : uniqueChanges.length ? 'migrated' : 'already configured',
+      action: dryRun ? 'preview' : pendingChanges.length ? 'migrated' : 'already configured',
       servers: [...new Set(migrated)].sort(),
-      files: uniqueChanges.map((item) => item.path),
+      files: pendingChanges.map((item) => item.path),
       profiles: selectedProfiles,
     };
   };

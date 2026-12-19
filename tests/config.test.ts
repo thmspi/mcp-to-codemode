@@ -221,3 +221,29 @@ it('matches imported wildcard tool policies without allowing excluded or partial
     ),
   ).toBe(false);
 });
+
+it('validates URL templates and preserves literal connection strings unless expansion is enabled', () => {
+  expect(
+    ServerSchema.parse({
+      transport: 'http',
+      url: `https://\${UPSTREAM_HOST}/mcp`,
+      expandConnection: true,
+    }).url,
+  ).toBe(`https://\${UPSTREAM_HOST}/mcp`);
+  expect(ServerSchema.safeParse({ transport: 'http', url: 'http://example.test' }).success).toBe(
+    true,
+  );
+  expect(
+    ServerSchema.safeParse({
+      transport: 'http',
+      url: `https://\${BAD_HOST}@example.test`,
+      expandConnection: true,
+    }).success,
+  ).toBe(false);
+  expect(ServerSchema.safeParse({ transport: 'http', expandConnection: true }).success).toBe(false);
+  expect(
+    environment(ServerSchema.parse({ command: 'node', envVars: ['MISSING', 'EXISTING'] }), {
+      EXISTING: 'ok',
+    }),
+  ).toEqual({ EXISTING: 'ok' });
+});
