@@ -535,9 +535,17 @@ export function setup(options: SetupOptions) {
     let localClaude: Obj | undefined;
     if (harness === 'claude') {
       const projects = object(userDocument.data.projects ?? {});
-      if (Object.hasOwn(projects, project)) localClaude = object(projects[project]);
+      const matching = Object.keys(projects).filter((path) => {
+        if (!isAbsolute(path)) return false;
+        return process.platform === 'win32'
+          ? resolve(path).toLowerCase() === project.toLowerCase()
+          : resolve(path) === project;
+      });
+      if (matching.length > 1) throw new Error('Conflicting Claude local project configurations');
+      if (matching.length === 1) localClaude = object(projects[matching[0]]);
     }
     const localEntries = localClaude ? object(localClaude.mcpServers ?? {}) : {};
+    if (Object.hasOwn(localEntries, '__proto__')) throw new Error('Unsupported server name');
     const claudeLocal = harness === 'claude' && Object.keys(localEntries).length > 0;
     const alternateCopilot =
       harness === 'copilot' &&

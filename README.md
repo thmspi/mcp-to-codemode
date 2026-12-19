@@ -8,7 +8,7 @@ An installable, local MCP gateway that makes tools available as a searchable Typ
 
 ## Install
 
-Requires Node.js 22.13+ on Windows, macOS or Linux. On Windows, run the commands in PowerShell or Command Prompt with Node.js and npm on your PATH.
+Requires Node.js 22.13+ on Windows, macOS or Linux. On Windows, run the commands in PowerShell or Command Prompt with Node.js and npm on your PATH. When using WSL, install the package inside WSL for Linux agents. Run native Windows Node.js to migrate Windows agent configurations.
 
 ```sh
 npm install -g @thmspi/mcp-to-codemode

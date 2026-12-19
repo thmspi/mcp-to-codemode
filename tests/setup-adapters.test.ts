@@ -502,3 +502,293 @@ it.each(agents)('supports independent scope setup and undo for %s', (harness) =>
   expect(setup({ ...options, scope: 'user', undo: true }).action).toBe('undone');
   expect(readFileSync(user, 'utf8')).toBe(original);
 });
+
+it('uses each documented default native configuration path', () => {
+  const root = temporary(),
+    home = join(root, 'home'),
+    project = join(root, 'project');
+  const relativePaths: Partial<Record<Harness, [string, string]>> = {
+    codex: ['.codex/config.toml', '.codex/config.toml'],
+    kiro: ['.kiro/settings/mcp.json', '.kiro/settings/mcp.json'],
+    claude: ['.claude.json', '.mcp.json'],
+    grok: ['.grok/config.toml', '.grok/config.toml'],
+    copilot: ['.copilot/mcp-config.json', '.mcp.json'],
+    vscode: ['.config/Code/User/mcp.json', '.vscode/mcp.json'],
+    cursor: ['.cursor/mcp.json', '.cursor/mcp.json'],
+    gemini: ['.gemini/settings.json', '.gemini/settings.json'],
+  };
+  for (const [agent, paths] of Object.entries(relativePaths))
+    expect(harnessPaths(agent as Harness, project, home, {}, 'linux')).toEqual([
+      join(home, paths[0]),
+      join(project, paths[1]),
+    ]);
+  for (const [agent, relativePath] of [
+    ['hermes', '.hermes/config.yaml'],
+    ['openclaw', '.openclaw/openclaw.json'],
+  ] as const)
+    expect(harnessPaths(agent, project, home, {})).toEqual([
+      join(home, relativePath),
+      join(home, relativePath),
+    ]);
+});
+
+it.each(agents)('registers the exact native gateway settings for %s', (harness) => {
+  const options = locations(harness);
+  const [user] = harnessPaths(harness, options.project, options.home, options.env);
+  write(
+    user,
+    fixture(harness, {
+      stdio: {
+        command: `\${Z_COMMAND}`,
+        args: [`\${B_ARG}`],
+        cwd: `\${C_DIR}`,
+        env: { KEY: `\${A_ENV}` },
+      },
+      remote: { url: `https://\${W_HOST}/mcp`, headers: { KEY: `\${D_HEADER}` } },
+    }),
+  );
+  const report = setup({ ...options, scope: 'user' });
+  const profile = report.profiles?.[0] as string;
+  const gateway = object(entriesFor(harness, read(harness, user))[GATEWAY]);
+  const ref = (name: string) =>
+    harness === 'cursor' || harness === 'vscode' ? `\${env:${name}}` : `\${${name}}`;
+  const env = Object.fromEntries(
+    ['A_ENV', 'B_ARG', 'C_DIR', 'D_HEADER', 'W_HOST', 'Z_COMMAND'].map((name) => [name, ref(name)]),
+  );
+  const base = {
+    command: process.execPath,
+    args: [
+      expect.stringMatching(/[/\\]cli\.ts$/),
+      'serv',
+      '--config',
+      profile,
+      '--profile',
+      `${harness}-user`,
+    ],
+    env: { ...env, MCP_TO_CODEMODE_HOME: options.state },
+  };
+  const native: Record<(typeof agents)[number], Record<string, unknown>> = {
+    claude: { type: 'stdio' },
+    grok: { enabled: true, startup_timeout_sec: 180, tool_timeout_sec: 180 },
+    copilot: { type: 'stdio', tools: ['*'], enabled: true, timeout: 180000 },
+    vscode: { type: 'stdio' },
+    hermes: { enabled: true, connect_timeout: 180, timeout: 180 },
+    openclaw: { enabled: true, connectionTimeoutMs: 180000, requestTimeoutMs: 180000 },
+    cursor: { type: 'stdio' },
+    gemini: { trust: false, timeout: 180000 },
+  };
+  expect(gateway).toEqual({ ...base, ...native[harness] });
+  expect(Object.keys(object(gateway.env))).toEqual([...Object.keys(env), 'MCP_TO_CODEMODE_HOME']);
+  expect(loadConfig(profile).servers.stdio).toMatchObject({
+    expandConnection: true,
+    expandEnv: true,
+    cwd: `\${C_DIR}`,
+  });
+});
+
+it('distinguishes JSON, JSONC, JSON5, YAML and TOML documents and validates parse errors', () => {
+  for (const agent of ['claude', 'kiro', 'cursor'] as const)
+    expect(() => parseDocument(agent, Buffer.from('{"mcpServers":{},}'))).toThrow(
+      'Invalid harness configuration',
+    );
+  for (const agent of ['vscode', 'copilot', 'gemini'] as const) {
+    expect(parseDocument(agent, Buffer.from('{"server":true,}'))).toEqual({ server: true });
+    expect(() => parseDocument(agent, Buffer.from('{"server": true "other": false}'))).toThrow(
+      'Invalid harness configuration',
+    );
+  }
+  expect(serialize('grok', { mcp_servers: { test: { command: 'node' } } })).toContain(
+    '[mcp_servers.test]',
+  );
+  expect(serialize('hermes', { mcp_servers: { test: { command: 'node' } } })).toBe(
+    'mcp_servers:\n  test:\n    command: node\n',
+  );
+  expect(parseDocument('codex', Buffer.from('model="fixture\uFEFFvalue"'))).toEqual({
+    model: 'fixture\uFEFFvalue',
+  });
+  expect(parseDocument('openclaw', Buffer.from('{unquoted: true}'))).toEqual({ unquoted: true });
+  expect(parseDocument('grok', Buffer.from('x = 2'))).toEqual({ x: 2 });
+});
+
+it('normalizes agent-specific variable syntax and rejects expressions that cannot be preserved', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(
+      normalize('gemini', { command: 'node', env: { KEY: '%MY_TOKEN%:%_NUM2%' } }).env,
+    ).toEqual({ KEY: `\${MY_TOKEN}:\${_NUM2}` });
+    expect(normalize('copilot', { command: 'node', env: { KEY: '%MY_TOKEN%' } }).env).toEqual({
+      KEY: '%MY_TOKEN%',
+    });
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    expect(normalize('gemini', { command: 'node', env: { KEY: '%MY_TOKEN%' } }).env).toEqual({
+      KEY: '%MY_TOKEN%',
+    });
+    expect(normalize('gemini', { command: 'node', env: { KEY: '$MY_TOKEN' } }).env).toEqual({
+      KEY: `\${MY_TOKEN}`,
+    });
+    expect(normalize('claude', { command: 'node', env: { KEY: '$MY_TOKEN' } }).env).toEqual({
+      KEY: '$MY_TOKEN',
+    });
+    expect(normalize('hermes', { command: 'node', env: { KEY: `\${env:MY_TOKEN}` } }).env).toEqual({
+      KEY: `\${MY_TOKEN}`,
+    });
+    expect(() =>
+      normalize('claude', { command: 'node', env: { KEY: `\${env:MY_TOKEN}` } }),
+    ).toThrow('Unsupported variable reference');
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+  expect(() => normalize('copilot', { command: 'node', tools: '*' })).toThrow('Invalid tools list');
+  expect(() =>
+    normalize('gemini', { url: 'https://example.test', httpUrl: 'https://example.test' }),
+  ).toThrow('Conflicting URLs');
+  expect(() => normalize('claude', { command: 'node', oauth: {}, unsupported: true })).toThrow(
+    'Unsupported server settings: oauth, unsupported',
+  );
+  expect(() => normalize('hermes', { command: 'node', timeout: '10' })).toThrow('Invalid timeout');
+  expect(() => normalize('hermes', { command: 'node', tools: { unknown: [] } })).toThrow(
+    'Unsupported tool filter',
+  );
+  expect(() => normalize('hermes', { command: 'node', tools: { include: ['one', 5] } })).toThrow(
+    'Unsupported tool filter pattern',
+  );
+  expect(
+    normalize('gemini', { command: 'node', description: 'description', trust: true }).command,
+  ).toBe('node');
+  expect(normalize('openclaw', { command: 'node', supportsParallelToolCalls: true }).parallel).toBe(
+    true,
+  );
+});
+
+it('preflights all documented restriction locations and preserves unrelated settings', () => {
+  const claude = locations('claude');
+  const [user] = harnessPaths('claude', claude.project, claude.home, claude.env);
+  for (const key of [
+    'allowedMcpServers',
+    'deniedMcpServers',
+    'disabledMcpjsonServers',
+    'disabledMcpServers',
+  ]) {
+    write(user, JSON.stringify({ mcpServers: { test: { command: 'node' } }, [key]: ['test'] }));
+    expect(() => setup(claude)).toThrow('Unsupported Claude MCP restrictions');
+  }
+  write(
+    user,
+    JSON.stringify({
+      projects: {
+        [claude.project]: {
+          disabledMcpServers: ['test'],
+          mcpServers: { test: { command: 'node' } },
+        },
+      },
+    }),
+  );
+  expect(() => setup(claude)).toThrow('Unsupported Claude MCP restrictions');
+  write(user, fixture('claude', { test: { command: 'node' } }));
+  for (const path of [
+    join(claude.home, '.claude', 'settings.json'),
+    join(claude.project, '.claude', 'settings.json'),
+  ]) {
+    write(path, '{"permissions":{"deny":["mcp__test__delete"]}}');
+    expect(() => setup(claude)).toThrow('Unsupported Claude MCP permissions');
+    write(path, '{}');
+  }
+  const gemini = locations('gemini');
+  const [geminiUser] = harnessPaths('gemini', gemini.project, gemini.home, gemini.env);
+  for (const key of ['allowed', 'excluded', 'allowedServers', 'excludedServers', 'serverCommand']) {
+    write(
+      geminiUser,
+      JSON.stringify({ mcp: { [key]: [] }, mcpServers: { test: { command: 'node' } } }),
+    );
+    expect(() => setup(gemini)).toThrow('Unsupported Gemini MCP restrictions');
+  }
+  const grok = locations('grok');
+  const [grokUser] = harnessPaths('grok', grok.project, grok.home, grok.env);
+  write(grokUser, '[mcp_servers.active]\ncommand="node"\n[permission]\nallow=["Bash(git *)"]\n');
+  expect(setup(grok).servers).toEqual(['active']);
+});
+
+it('keeps project-only migration independent and rejects conflicting user gateways', () => {
+  const options = locations('cursor');
+  const [user, project] = harnessPaths('cursor', options.project, options.home, options.env);
+  write(project, fixture('cursor', { test: { command: 'node' } }));
+  const result = setup({ ...options, scope: 'project' });
+  expect(result.profiles).toHaveLength(1);
+  expect(loadConfig(result.profiles?.[0] as string).parent).toBeUndefined();
+  expect(existsSync(user)).toBe(false);
+  expect(setup({ ...options, scope: 'project', undo: true }).action).toBe('undone');
+  write(user, fixture('cursor', { [GATEWAY]: { command: 'unknown' } }));
+  expect(() => setup({ ...options, scope: 'project' })).toThrow(
+    `Gateway name already in use: ${user}`,
+  );
+});
+
+it('rejects conflicting gateways in alternate project files', () => {
+  const claude = locations('claude');
+  const [user, project] = harnessPaths('claude', claude.project, claude.home, claude.env);
+  write(
+    user,
+    JSON.stringify({
+      projects: { [claude.project]: { mcpServers: { [GATEWAY]: { command: 'other' } } } },
+    }),
+  );
+  write(project, fixture('claude', { test: { command: 'node' } }));
+  expect(() => setup(claude)).toThrow(`Gateway name already in use: ${user}`);
+  const copilot = locations('copilot');
+  const [, workspace] = harnessPaths('copilot', copilot.project, copilot.home, copilot.env);
+  write(workspace, fixture('copilot', { test: { command: 'node' } }));
+  const alternative = join(copilot.project, '.github', 'mcp.json');
+  write(alternative, fixture('copilot', { [GATEWAY]: { command: 'other' } }));
+  expect(() => setup(copilot)).toThrow(`Gateway name already in use: ${alternative}`);
+});
+
+it('keeps disabled native credentials out of gateway registration and verifies the registered command', () => {
+  const options = locations('grok');
+  const [user] = harnessPaths('grok', options.project, options.home, options.env);
+  write(
+    user,
+    fixture('grok', {
+      inactive: { command: 'node', enabled: false, env: { TOKEN: `\${NEVER_FORWARD}` } },
+      z: { command: 'node', env: { KEY: `\${Z_VAR}` } },
+      a: { command: 'node', env: { KEY: `\${A_VAR}` } },
+    }),
+  );
+  expect(setup(options).servers).toEqual(['a', 'z']);
+  const data = read('grok', user);
+  const gateway = object(entriesFor('grok', data)[GATEWAY]);
+  expect(gateway.env).toEqual({
+    A_VAR: `\${A_VAR}`,
+    Z_VAR: `\${Z_VAR}`,
+    MCP_TO_CODEMODE_HOME: options.state,
+  });
+  gateway.command = 'other';
+  write(user, serialize('grok', data));
+  expect(() => setup(options)).toThrow(`Gateway name already in use: ${user}`);
+});
+
+it('resolves equivalent Claude project path spellings without modifying unrelated projects', () => {
+  const options = locations('claude');
+  const [user] = harnessPaths('claude', options.project, options.home, options.env);
+  const alternate =
+    process.platform === 'win32'
+      ? options.project.replaceAll('\\', '/').toUpperCase()
+      : `${options.project}/.`;
+  write(
+    user,
+    JSON.stringify({ projects: { [alternate]: { mcpServers: { local: { command: 'node' } } } } }),
+  );
+  const report = setup(options);
+  expect(loadConfig(report.profiles?.[1] as string).servers.local.command).toBe('node');
+  setup({ ...options, undo: true });
+  write(
+    user,
+    JSON.stringify({
+      projects: {
+        [alternate]: { mcpServers: { local: { command: 'node' } } },
+        [options.project]: { mcpServers: { other: { command: 'node' } } },
+      },
+    }),
+  );
+  expect(() => setup(options)).toThrow('Conflicting Claude local project configurations');
+});
