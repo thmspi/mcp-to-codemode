@@ -1,6 +1,6 @@
 {
   "name": "@thmspi/mcp-to-codemode",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local MCP gateway for sandboxed TypeScript workflows and usage statistics",
   "type": "module",
   "bin": {
