@@ -404,7 +404,14 @@ function planScope(
     const raw = object(value);
     if (disabled(harness, raw)) {
       if (imported.has(name)) continue;
-      if (harness !== 'codex' && harness !== 'kiro') {
+      if (harness === 'kiro' && !parent) {
+        try {
+          imported.set(name, { ...normalize(harness, raw, project), enabled: false });
+          migrated.push(name);
+        } catch {
+          // Leave unsupported disabled definitions in Kiro's configuration.
+        }
+      } else if (harness !== 'codex' && harness !== 'kiro') {
         try {
           imported.set(name, normalize(harness, raw, project));
         } catch {

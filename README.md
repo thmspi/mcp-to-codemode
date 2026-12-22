@@ -63,6 +63,7 @@ VS Code's application configuration directory is `%APPDATA%` on Windows, `~/Libr
 - `--dry-run` previews the transaction without writing configuration or backups.
 - `--undo` restores the latest migration for the same agent, scope and project. Setup records exact private backups, detects external edits and refuses an undo that would invalidate a dependent project profile.
 - Project profiles inherit the user profile. Where a project entry overrides a user entry, the agent's supported configuration precedence applies.
+- Setup imports compatible disabled Kiro user servers as disabled, including entries missing from an existing profile. Enable them in the configuration menu when needed.
 
 The gateway configuration and SQLite metrics are stored in `%LOCALAPPDATA%\mcp-to-codemode` on Windows, `~/Library/Application Support/mcp-to-codemode` on macOS, and `$XDG_CONFIG_HOME/mcp-to-codemode` or `~/.config/mcp-to-codemode` on Linux. Override with `MCP_TO_CODEMODE_HOME`. Existing Windows state in the previous `.config` location is reused when the native directory does not exist. Migration serializes JSON, JSONC, JSON5, TOML and YAML. Comments and formatting can change, while unrelated configuration values are retained. The backup restores original bytes.
 
