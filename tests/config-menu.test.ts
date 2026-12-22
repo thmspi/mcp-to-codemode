@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.ts';
 import { configure } from '../src/config-menu.ts';
+import { defaultConfigPath, harnessPaths, setup } from '../src/setup.ts';
 import { temporary } from './helpers.ts';
 
 function menu(keys: string[], answers: string[] = [], edit = vi.fn<(path: string) => void>()) {
@@ -13,6 +14,85 @@ function menu(keys: string[], answers: string[] = [], edit = vi.fn<(path: string
     edit,
   };
 }
+
+it('displays servers imported from a Kiro user configuration', async () => {
+  const root = temporary();
+  const options = {
+    harness: 'kiro' as const,
+    home: join(root, 'home'),
+    project: join(root, 'project'),
+    state: join(root, 'state'),
+    env: {},
+  };
+  const [source] = harnessPaths('kiro', options.project, options.home, options.env);
+  mkdirSync(dirname(source), { recursive: true });
+  writeFileSync(
+    source,
+    JSON.stringify({
+      mcpServers: {
+        'strands-agents': {
+          command: 'uvx',
+          args: ['strands-agents-mcp-server'],
+          env: { FASTMCP_LOG_LEVEL: 'INFO' },
+          disabled: false,
+        },
+        terraform: {
+          command: '/home/user/go/bin/terraform-mcp-server',
+          args: ['stdio'],
+          disabled: false,
+        },
+      },
+    }),
+  );
+  expect(setup(options).servers).toEqual(['strands-agents', 'terraform']);
+  const io = menu(['q']);
+  await configure(defaultConfigPath(options.state, options.project), io);
+  expect(io.write.mock.calls.flat().join('')).toContain('[✓] strands-agents');
+  expect(io.write.mock.calls.flat().join('')).toContain('[✓] terraform');
+});
+
+it('recovers missing Kiro entries into an empty profile without enabling them', async () => {
+  const root = temporary();
+  const options = {
+    harness: 'kiro' as const,
+    home: join(root, 'home'),
+    project: join(root, 'project'),
+    state: join(root, 'state'),
+    env: {},
+  };
+  const [source] = harnessPaths('kiro', options.project, options.home, options.env);
+  mkdirSync(dirname(source), { recursive: true });
+  writeFileSync(
+    source,
+    JSON.stringify({
+      mcpServers: {
+        'strands-agents': {
+          command: 'uvx',
+          args: ['strands-agents-mcp-server'],
+          env: { FASTMCP_LOG_LEVEL: 'INFO' },
+        },
+        terraform: { command: '/home/user/go/bin/terraform-mcp-server', args: ['stdio'] },
+      },
+    }),
+  );
+  setup(options);
+  const path = defaultConfigPath(options.state, options.project);
+  writeFileSync(path, JSON.stringify({ servers: {} }));
+  expect(setup(options).servers).toEqual(['strands-agents', 'terraform']);
+  const io = menu(['space', 'q']);
+  await configure(path, io);
+  const output = io.write.mock.calls.flat().join('');
+  expect(output).toContain('[ ] strands-agents');
+  expect(output).toContain('[ ] terraform');
+  expect(loadConfig(path).servers['strands-agents']).toMatchObject({
+    command: 'uvx',
+    args: ['strands-agents-mcp-server'],
+    env: { FASTMCP_LOG_LEVEL: 'INFO' },
+    enabled: true,
+  });
+  expect(loadConfig(path).servers.terraform.enabled).toBe(false);
+  expect(setup(options).servers).toEqual([]);
+});
 
 it('guides adding all transports, toggles, navigates, confirms removal and shows the absolute path', async () => {
   const path = join(temporary(), 'nested', 'config.json');
